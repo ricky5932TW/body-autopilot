@@ -565,12 +565,12 @@
     // Exit band
     const yExitTop = yAt(s.tExit);
     const yExitBot = yAt(-s.tExit);
-    ctx.fillStyle = '#F2F7F4';
+    ctx.fillStyle = '#E6F6EF';
     ctx.fillRect(0, yExitTop, width, Math.max(1, yExitBot - yExitTop));
 
     // Zero baseline
     const yZero = yAt(0);
-    ctx.strokeStyle = '#CBD3DC';
+    ctx.strokeStyle = '#D5DCE4';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, yZero);
@@ -579,7 +579,7 @@
 
     // +-tEnter dashed amber lines
     ctx.save();
-    ctx.strokeStyle = '#C47A2C';
+    ctx.strokeStyle = '#D97706';
     ctx.lineWidth = 1;
     ctx.setLineDash([6, 4]);
     [s.tEnter, -s.tEnter].forEach((thr) => {
@@ -593,7 +593,7 @@
     });
 
     // +-tExit dotted gray lines
-    ctx.strokeStyle = '#9AA5B1';
+    ctx.strokeStyle = '#94A3B8';
     ctx.setLineDash([2, 4]);
     [s.tExit, -s.tExit].forEach((thr) => {
       if (Math.abs(thr) <= R) {
@@ -610,7 +610,7 @@
     const shockVal = shockSign * s.tShockA;
     if (Math.abs(shockVal) <= R) {
       const yShock = yAt(shockVal);
-      ctx.strokeStyle = '#B43E3E';
+      ctx.strokeStyle = '#DC2626';
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(0, yShock);
@@ -620,7 +620,7 @@
     ctx.restore();
 
     // Dynamic Y-axis labels (+R, 0, -R)
-    ctx.fillStyle = '#52606D';
+    ctx.fillStyle = '#515C6B';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`+${R.toFixed(1)} m/s²`, 6, pad + 8);
@@ -629,12 +629,12 @@
 
     // Top-right adaptive threshold readout
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#52606D';
+    ctx.fillStyle = '#515C6B';
     ctx.fillText(`進入 ±${s.tEnter.toFixed(2)} · 衝擊 ${s.tShockA.toFixed(1)} m/s²`, width - 8, pad + 8);
     ctx.textAlign = 'left';
 
     if (s.buf.length < 2) {
-      ctx.fillStyle = '#7B8794';
+      ctx.fillStyle = '#7D8897';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('啟動慣性感測或模擬測試以檢視線性加速度波形', width / 2, yZero - 12);
@@ -647,7 +647,7 @@
       const x2 = (i / (MOTION_BUF_MAX - 1)) * width;
       const y1 = yAt(s.buf[i - 1].aDom);
       const y2 = yAt(s.buf[i].aDom);
-      ctx.strokeStyle = s.buf[i].shock ? '#B43E3E' : '#2B6E4E';
+      ctx.strokeStyle = s.buf[i].shock ? '#DC2626' : '#0F7A52';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -1035,16 +1035,16 @@
     const r = 11;
     ctx.save();
     if (status === 'tracking') {
-      ctx.strokeStyle = '#2B6E4E';
+      ctx.strokeStyle = '#0F7A52';
       ctx.lineWidth = 2;
       ctx.strokeRect(x - r, y - r, r * 2, r * 2);
     } else if (status === 'coasting') {
-      ctx.strokeStyle = '#C47A2C';
+      ctx.strokeStyle = '#D97706';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
       ctx.strokeRect(x - r, y - r, r * 2, r * 2);
     } else if (status === 'lost') {
-      ctx.strokeStyle = '#B43E3E';
+      ctx.strokeStyle = '#DC2626';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x - 8, y - 8);
@@ -1061,7 +1061,7 @@
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, width, height);
 
-      ctx.strokeStyle = '#EEF2F6';
+      ctx.strokeStyle = '#EEF1F6';
       ctx.lineWidth = 1;
       for (let x = 40; x < width; x += 40) {
         ctx.beginPath();
@@ -1081,7 +1081,7 @@
 
     ctx.save();
     ctx.setLineDash([6, 5]);
-    ctx.strokeStyle = '#7B8794';
+    ctx.strokeStyle = '#7D8897';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(plumbX, 14);
@@ -1091,7 +1091,7 @@
 
     if (tracker.points.length === 0) {
       if (clearBg) {
-        ctx.fillStyle = '#7B8794';
+        ctx.fillStyle = '#7D8897';
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('開啟鏡頭後點擊畫面鎖定槓鈴端點', width / 2, height / 2);
@@ -1103,7 +1103,7 @@
       const prev = tracker.points[i - 1];
       const curr = tracker.points[i];
       const drift = Math.abs(curr.x - plumbX);
-      ctx.strokeStyle = drift <= 16 ? '#2B6E4E' : '#C47A2C';
+      ctx.strokeStyle = drift <= 16 ? '#0F7A52' : '#D97706';
       ctx.lineWidth = 3.2;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -1114,12 +1114,12 @@
 
     const first = tracker.points[0];
     const last = tracker.points[tracker.points.length - 1];
-    ctx.fillStyle = '#3B6E8C';
+    ctx.fillStyle = '#2563EB';
     ctx.beginPath();
     ctx.arc(first.x, first.y, 5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#172026';
+    ctx.fillStyle = '#10151B';
     ctx.beginPath();
     ctx.arc(last.x, last.y, 4.5, 0, Math.PI * 2);
     ctx.fill();

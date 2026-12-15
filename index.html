@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#F7F8FA">
+  <meta name="theme-color" content="#F2F4F7">
   <title>Body Autopilot — 飲食與重訓紀錄</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&display=swap">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
   <script defer src="https://cdn.jsdelivr.net/npm/jsfeat@0.0.8/build/jsfeat-min.js"></script>
@@ -26,7 +29,17 @@
         </div>
         <div class="header-status">
           <span class="pill pill-pending tabular-nums" id="header-pending-pill" hidden></span>
-          <span class="pill pill-engine" id="header-engine-pill">離線範例模式</span>
+          <button
+            type="button"
+            class="pill pill-engine"
+            id="header-engine-pill"
+            data-engine-state="local"
+            aria-label="切換資料解析引擎"
+          >
+            <span class="engine-dot" aria-hidden="true"></span>
+            <span class="engine-label">本機字典</span>
+            <span class="engine-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
       </div>
     </header>
@@ -34,9 +47,16 @@
     <main class="main-content">
       <!-- TAB 1: 上傳 (Daily Log Input) -->
       <section id="panel-upload" class="tab-panel is-active" aria-label="紀錄">
+        <div class="demo-banner" id="demo-data-banner" role="status" hidden>
+          <span class="demo-banner-text">目前顯示 21 天範例資料</span>
+          <button type="button" class="btn-inline-action" id="clear-demo-btn">
+            清空並開始我的紀錄
+          </button>
+        </div>
+
         <!-- Status Summary -->
         <section class="status-strip" aria-label="本週狀態摘要">
-          <article class="metric-card">
+          <article class="metric-card metric-card-hero">
             <div class="metric-head">
               <span class="metric-label">本週剩餘熱量</span>
               <span class="metric-tag" id="budget-status-tag">符合目標</span>
@@ -120,6 +140,13 @@
                 <span id="photo-preview-name">photo.jpg</span>
                 <button type="button" class="btn-text-danger" id="clear-photo-btn">移除照片</button>
               </div>
+            </div>
+
+            <div class="inline-hint" id="photo-local-hint" role="note" hidden>
+              <span>本機字典僅解析文字，無法辨識照片。</span>
+              <button type="button" class="btn-link" id="photo-switch-ai-btn">
+                切換 AI 引擎 ›
+              </button>
             </div>
 
             <div class="drop-actions">
@@ -551,14 +578,14 @@
         <section class="card" aria-labelledby="settings-ai-heading">
           <h2 id="settings-ai-heading">資料解析設定</h2>
           <p class="card-desc">
-            離線範例模式使用本機食物字典；切換成 Gemini 或 OpenAI-Compatible 後即發送請求。金鑰僅存於本機瀏覽器。
+            本機字典使用內建台灣外食資料庫（免 API Key）；切換成 Gemini 或 OpenAI-Compatible 後可支援照片辨識與更精準的語意解析。金鑰僅存於本機瀏覽器。
           </p>
 
           <form id="ai-form" class="settings-form">
             <div class="field-group">
               <label for="set-ai-provider">解析引擎</label>
               <select id="set-ai-provider">
-                <option value="demo">離線範例模式（免 API Key）</option>
+                <option value="demo">本機字典（免 API Key，純文字）</option>
                 <option value="gemini">Google Gemini API（支援文字與照片）</option>
                 <option value="openai">OpenAI-Compatible 端點（Local Router / Ollama / OpenAI）</option>
               </select>
@@ -590,17 +617,19 @@
               <pre id="effective-params-preview" class="code-preview"></pre>
             </div>
 
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary btn-block">儲存解析設定</button>
+            <div class="form-actions form-actions-row">
+              <button type="submit" class="btn btn-primary" id="save-ai-btn">儲存解析設定</button>
+              <button type="button" class="btn btn-secondary" id="test-ai-btn" hidden>測試連線</button>
             </div>
+            <p class="test-ai-status" id="test-ai-status" role="status" aria-live="polite" hidden></p>
           </form>
         </section>
 
         <section class="card" aria-labelledby="settings-data-heading">
           <h2 id="settings-data-heading">資料與匯出管理</h2>
-          <p class="card-desc">可重置為 21 天範例資料、清空紀錄或匯出備份。</p>
+          <p class="card-desc">可載入 21 天範例資料預覽圖表、清空紀錄或匯出備份。</p>
           <div class="data-actions">
-            <button type="button" class="btn btn-secondary" id="reset-demo-btn">重置 21 天範例資料</button>
+            <button type="button" class="btn btn-secondary" id="reset-demo-btn">載入 21 天範例資料</button>
             <button type="button" class="btn btn-secondary" id="export-json-btn">匯出 JSON</button>
             <label class="btn btn-secondary file-btn">
               匯入 JSON
@@ -615,16 +644,38 @@
     <!-- Unified Mobile-First Bottom Tab Bar -->
     <nav class="bottom-nav" aria-label="主導覽">
       <button type="button" class="bottom-tab is-active" data-tab="upload" aria-controls="panel-upload" aria-selected="true">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9"></path>
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+        </svg>
         <span class="tab-label">紀錄</span>
         <span class="nav-badge" id="nav-pending-count" hidden>0</span>
       </button>
       <button type="button" class="bottom-tab" data-tab="train" aria-controls="panel-train" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+        </svg>
         <span class="tab-label">重訓儀</span>
       </button>
       <button type="button" class="bottom-tab" data-tab="trends" aria-controls="panel-trends" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+          <polyline points="17 6 23 6 23 12"></polyline>
+        </svg>
         <span class="tab-label">趨勢</span>
       </button>
       <button type="button" class="bottom-tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="21" x2="4" y2="14"></line>
+          <line x1="4" y1="10" x2="4" y2="3"></line>
+          <line x1="12" y1="21" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12" y2="3"></line>
+          <line x1="20" y1="21" x2="20" y2="16"></line>
+          <line x1="20" y1="12" x2="20" y2="3"></line>
+          <line x1="1" y1="14" x2="7" y2="14"></line>
+          <line x1="9" y1="8" x2="15" y2="8"></line>
+          <line x1="17" y1="16" x2="23" y2="16"></line>
+        </svg>
         <span class="tab-label">設定</span>
       </button>
     </nav>

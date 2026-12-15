@@ -14,7 +14,7 @@
 
   const AI_DEFAULTS = {
     demo: {
-      label: '離線範例模式',
+      label: '本機字典',
       baseUrl: '',
       model: 'local-taiwan-food-parser',
     },
@@ -108,8 +108,25 @@
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   }
 
-  // ---------- Seed Demo Dataset (21 Days, Zero Pending Queue) ----------
-  function createDemoState() {
+  // ---------- Default & Seed Dataset ----------
+  function createDefaultSettings() {
+    return {
+      heightCm: 175,
+      targetWeeklyLossKg: 0.4,
+      weeklyKcalBudget: 13300,
+      dailyProteinFloor: 130,
+      weeklyTrainingTarget: 3,
+      dailyStepTarget: 8000,
+      scheduleCadence: 'immediate',
+      aiProvider: 'demo',
+      aiBaseUrl: AI_DEFAULTS.demo.baseUrl,
+      aiModel: AI_DEFAULTS.demo.model,
+      aiApiKey: '',
+      aiTemperature: 0.2,
+    };
+  }
+
+  function createDemoState(existingSettings = null) {
     const todayKey = getLocalDateKey(0);
     // Realistic BMI ~25 (175cm, 76.7kg -> ~75.5kg over 21 days with realistic water fluctuations)
     const seedSeries = [
@@ -193,20 +210,8 @@
     ];
 
     return {
-      settings: {
-        heightCm: 175,
-        targetWeeklyLossKg: 0.4,
-        weeklyKcalBudget: 13300,
-        dailyProteinFloor: 130,
-        weeklyTrainingTarget: 3,
-        dailyStepTarget: 8000,
-        scheduleCadence: 'immediate',
-        aiProvider: 'demo',
-        aiBaseUrl: AI_DEFAULTS.demo.baseUrl,
-        aiModel: AI_DEFAULTS.demo.model,
-        aiApiKey: '',
-        aiTemperature: 0.2,
-      },
+      isDemoData: true,
+      settings: existingSettings ? { ...existingSettings } : createDefaultSettings(),
       scheduler: {
         lastAutoRunAt: new Date().toISOString(),
       },
@@ -217,9 +222,10 @@
     };
   }
 
-  function createBlankState(existingSettings) {
-    const settings = existingSettings ? { ...existingSettings } : createDemoState().settings;
+  function createBlankState(existingSettings = null) {
+    const settings = existingSettings ? { ...existingSettings } : createDefaultSettings();
     return {
+      isDemoData: false,
       settings,
       scheduler: {
         lastAutoRunAt: new Date().toISOString(),
@@ -234,10 +240,10 @@
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createDemoState();
+      if (!raw) return createBlankState();
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
-        return createDemoState();
+        return createBlankState();
       }
       if (!parsed.scheduler || !parsed.scheduler.lastAutoRunAt) {
         parsed.scheduler = { lastAutoRunAt: new Date().toISOString() };
@@ -249,9 +255,18 @@
       if (!Array.isArray(parsed.entries)) parsed.entries = [];
       if (!Array.isArray(parsed.analysisHistory)) parsed.analysisHistory = [];
       if (!parsed.dailyLogs || typeof parsed.dailyLogs !== 'object') parsed.dailyLogs = {};
+      if (typeof parsed.isDemoData !== 'boolean') {
+        const hasSeedEntry = parsed.entries.some(
+          (e) => e && (e.name === '早上蛋餅、無糖豆漿' || e.sourceText === '早上蛋餅、無糖豆漿')
+        );
+        const hasSeedAnalysis = Boolean(
+          parsed.analysisHistory[0]?.summary?.startsWith('上週 7 日移動平均體重變化 -0.45 kg')
+        );
+        parsed.isDemoData = Boolean(hasSeedEntry && hasSeedAnalysis);
+      }
       return parsed;
     } catch {
-      return createDemoState();
+      return createBlankState();
     }
   }
 
@@ -517,7 +532,7 @@
       return {
         provider: 'demo',
         mode: 'local-taiwan-food-parser',
-        note: '離線即時解析，無外部 API 呼叫',
+        note: '本機字典即時解析，無外部 API 呼叫',
       };
     }
     if (s.aiProvider === 'gemini') {
@@ -777,11 +792,11 @@
       const y = yAt(val);
       svg.appendChild(createSvgEl('line', {
         x1: pad.left, y1: y, x2: W - pad.right, y2: y,
-        stroke: '#E2E7EC', 'stroke-width': 1,
+        stroke: '#E5E9F0', 'stroke-width': 1,
       }));
       const lbl = createSvgEl('text', {
         x: pad.left - 8, y: y + 4,
-        'text-anchor': 'end', fill: '#7B8794', 'font-size': 11,
+        'text-anchor': 'end', fill: '#7D8897', 'font-size': 11,
       });
       lbl.textContent = val.toFixed(1);
       svg.appendChild(lbl);
@@ -794,7 +809,7 @@
     svg.appendChild(createSvgEl('path', {
       d: emaPathData,
       fill: 'none',
-      stroke: '#2B6E4E',
+      stroke: '#0F7A52',
       'stroke-width': 2.8,
       'stroke-linecap': 'round',
       'stroke-linejoin': 'round',
@@ -810,7 +825,7 @@
       if (i % labelStep === 0 || i === pts.length - 1) {
         const xLbl = createSvgEl('text', {
           x: cx, y: H - 10,
-          'text-anchor': 'middle', fill: '#7B8794', 'font-size': 11,
+          'text-anchor': 'middle', fill: '#7D8897', 'font-size': 11,
         });
         xLbl.textContent = formatShortDate(p.date);
         svg.appendChild(xLbl);
@@ -819,13 +834,13 @@
       // Raw weight dot (muted)
       svg.appendChild(createSvgEl('circle', {
         cx, cy: cyRaw, r: 3.5,
-        fill: '#9AA5B1', stroke: '#FFFFFF', 'stroke-width': 1.2,
+        fill: '#94A3B8', stroke: '#FFFFFF', 'stroke-width': 1.2,
       }));
 
       // EMA dot
       svg.appendChild(createSvgEl('circle', {
         cx, cy: cyEma, r: 3.5,
-        fill: '#2B6E4E',
+        fill: '#0F7A52',
       }));
 
       // Invisible hit target for hover/tap
@@ -870,11 +885,11 @@
       const y = yAt(val);
       svg.appendChild(createSvgEl('line', {
         x1: pad.left, y1: y, x2: W - pad.right, y2: y,
-        stroke: '#E2E7EC', 'stroke-width': 1,
+        stroke: '#E5E9F0', 'stroke-width': 1,
       }));
       const lbl = createSvgEl('text', {
         x: pad.left - 6, y: y + 4,
-        'text-anchor': 'end', fill: '#7B8794', 'font-size': 10.5,
+        'text-anchor': 'end', fill: '#7D8897', 'font-size': 10.5,
       });
       lbl.textContent = String(val);
       svg.appendChild(lbl);
@@ -884,7 +899,7 @@
     const targetY = yAt(targetValue);
     svg.appendChild(createSvgEl('line', {
       x1: pad.left, y1: targetY, x2: W - pad.right, y2: targetY,
-      stroke: '#52606D', 'stroke-width': 1.4, 'stroke-dasharray': '5 4',
+      stroke: '#515C6B', 'stroke-width': 1.4, 'stroke-dasharray': '5 4',
     }));
 
     const slotW = plotW / rows.length;
@@ -902,7 +917,7 @@
 
       const bar = createSvgEl('rect', {
         x, y, width: barW, height: h, rx: 3,
-        fill: val === 0 ? '#E2E7EC' : fillColor,
+        fill: val === 0 ? '#E5E9F0' : fillColor,
         style: 'cursor:pointer',
       });
       const showVal = () => {
@@ -915,7 +930,7 @@
       if (i % labelStep === 0 || i === rows.length - 1) {
         const xLbl = createSvgEl('text', {
           x: x + barW / 2, y: H - 9,
-          'text-anchor': 'middle', fill: '#7B8794', 'font-size': 10.5,
+          'text-anchor': 'middle', fill: '#7D8897', 'font-size': 10.5,
         });
         xLbl.textContent = formatShortDate(r.date);
         svg.appendChild(xLbl);
@@ -936,11 +951,61 @@
     const weekly = computeWeeklyStatus(summaryRows);
 
     renderHeaderAndNav(weekly);
+    renderDemoBanner();
+    updatePhotoLocalHint();
     renderStatusStrip(weekly);
     renderPendingQueue();
     renderTodayEntries();
     renderTrendsTab(summaryRows, weekly);
     renderSettingsTab();
+  }
+
+  function renderDemoBanner() {
+    const demoBanner = document.getElementById('demo-data-banner');
+    if (demoBanner) {
+      demoBanner.hidden = !state.isDemoData;
+    }
+  }
+
+  function renderHeaderEnginePill() {
+    const pill = document.getElementById('header-engine-pill');
+    if (!pill) return;
+
+    const s = state.settings;
+    let label = AI_DEFAULTS.demo.label;
+    let engineState = 'local';
+
+    if (s.aiProvider === 'gemini') {
+      if ((s.aiApiKey || '').trim()) {
+        label = 'Gemini';
+        engineState = 'ready';
+      } else {
+        label = 'Gemini（未設 Key）';
+        engineState = 'warn';
+      }
+    } else if (s.aiProvider === 'openai') {
+      if ((s.aiBaseUrl || '').trim()) {
+        label = 'OpenAI';
+        engineState = 'ready';
+      } else {
+        label = 'OpenAI（未設 URL）';
+        engineState = 'warn';
+      }
+    }
+
+    pill.dataset.engineState = engineState;
+    const labelEl = pill.querySelector('.engine-label');
+    if (labelEl) {
+      labelEl.textContent = label;
+    } else {
+      pill.textContent = label;
+    }
+  }
+
+  function updatePhotoLocalHint() {
+    const hint = document.getElementById('photo-local-hint');
+    if (!hint) return;
+    hint.hidden = !(Boolean(pendingPhoto) && state.settings.aiProvider === 'demo');
   }
 
   function renderHeaderAndNav() {
@@ -973,8 +1038,7 @@
       if (saveAndAnalyzeBtn) saveAndAnalyzeBtn.hidden = false;
     }
 
-    const engineInfo = AI_DEFAULTS[state.settings.aiProvider] || AI_DEFAULTS.demo;
-    document.getElementById('header-engine-pill').textContent = engineInfo.label;
+    renderHeaderEnginePill();
 
     const latestWeight = Object.values(state.dailyLogs)
       .filter((d) => typeof d.weightKg === 'number')
@@ -1143,8 +1207,8 @@
       valueKey: 'kcal',
       targetValue: weekly.dailyTargetAvg,
       unit: 'kcal',
-      colorOk: '#2B6E4E',
-      colorOver: '#C47A2C',
+      colorOk: '#0F7A52',
+      colorOver: '#D97706',
     });
     renderBarChart({
       svgId: 'chart-protein-svg',
@@ -1153,8 +1217,8 @@
       valueKey: 'protein',
       targetValue: Number(state.settings.dailyProteinFloor),
       unit: 'g',
-      colorOk: '#2B6E4E',
-      colorOver: '#9AA5B1',
+      colorOk: '#0F7A52',
+      colorOver: '#94A3B8',
     });
 
     const metrics = computeJudgeMetrics(summaryRows);
@@ -1229,6 +1293,8 @@
     document.getElementById('ai-baseurl-group').hidden = isDemo;
     document.getElementById('ai-model-row').hidden = isDemo;
     document.getElementById('ai-key-group').hidden = isDemo;
+    const testBtn = document.getElementById('test-ai-btn');
+    if (testBtn) testBtn.hidden = isDemo;
   }
 
   function updateEffectiveParamsPreview() {
@@ -1300,11 +1366,48 @@
     });
   }
 
+  let aiHighlightTimer = null;
+
+  function jumpToAiSettings() {
+    switchTab('settings');
+    requestAnimationFrame(() => {
+      const card = document.getElementById('settings-ai-heading')?.closest('.card');
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        card.classList.remove('is-highlighted');
+        void card.offsetWidth;
+        card.classList.add('is-highlighted');
+        if (aiHighlightTimer) clearTimeout(aiHighlightTimer);
+        aiHighlightTimer = setTimeout(() => {
+          card.classList.remove('is-highlighted');
+          aiHighlightTimer = null;
+        }, 1500);
+      }
+      document.getElementById('set-ai-provider')?.focus({ preventScroll: true });
+    });
+  }
+
   // ---------- Event Bindings ----------
   function bindEvents() {
     // Tab navigation
     document.querySelectorAll('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    document.getElementById('header-engine-pill')?.addEventListener('click', jumpToAiSettings);
+    document.getElementById('photo-switch-ai-btn')?.addEventListener('click', jumpToAiSettings);
+
+    document.getElementById('clear-demo-btn')?.addEventListener('click', () => {
+      if (
+        state.entries.length > 23 &&
+        !window.confirm('偵測到你已新增其他紀錄，清空將移除全部紀錄（解析設定會保留），確定要繼續嗎？')
+      ) {
+        return;
+      }
+      state = createBlankState(state.settings);
+      saveState();
+      renderAll();
+      showToast('已清空範例資料，開始你的紀錄。');
     });
 
     // Example chips (scoped strictly to upload panel)
@@ -1327,6 +1430,7 @@
       photoInput.value = '';
       photoPreviewBox.hidden = true;
       photoPreviewImg.removeAttribute('src');
+      updatePhotoLocalHint();
     }
 
     photoInput.addEventListener('change', async () => {
@@ -1338,6 +1442,7 @@
         photoPreviewImg.src = dataUrl;
         photoPreviewName.textContent = file.name;
         photoPreviewBox.hidden = false;
+        updatePhotoLocalHint();
       } catch (err) {
         showToast(err.message);
         clearPendingPhoto();
@@ -1354,6 +1459,11 @@
 
       if (!rawText && !pendingPhoto && !weightKg) {
         showToast('請輸入文字、體重或上傳照片。');
+        return;
+      }
+
+      if (!rawText && !weightKg && pendingPhoto && state.settings.aiProvider === 'demo') {
+        showToast('本機字典無法辨識照片，請補充文字或點右上角切換 AI 引擎。');
         return;
       }
 
@@ -1459,8 +1569,38 @@
       showToast('已儲存目標與排程設定。');
     });
 
+    let testAiAbortController = null;
+    const testAiBtn = document.getElementById('test-ai-btn');
+    const testAiStatusEl = document.getElementById('test-ai-status');
+
+    function setTestAiStatus(message, statusType = '') {
+      if (!testAiStatusEl) return;
+      if (!message) {
+        testAiStatusEl.hidden = true;
+        testAiStatusEl.textContent = '';
+        delete testAiStatusEl.dataset.status;
+        return;
+      }
+      testAiStatusEl.hidden = false;
+      testAiStatusEl.textContent = message;
+      if (statusType) {
+        testAiStatusEl.dataset.status = statusType;
+      } else {
+        delete testAiStatusEl.dataset.status;
+      }
+    }
+
+    function clearTestAiStatus() {
+      if (testAiAbortController) {
+        testAiAbortController.abort();
+        testAiAbortController = null;
+      }
+      setTestAiStatus('');
+    }
+
     const providerSelect = document.getElementById('set-ai-provider');
     providerSelect.addEventListener('change', () => {
+      clearTestAiStatus();
       const def = AI_DEFAULTS[providerSelect.value];
       if (def) {
         document.getElementById('set-ai-baseurl').value = def.baseUrl;
@@ -1470,11 +1610,105 @@
       updateEffectiveParamsPreview();
     });
 
-    ['set-ai-baseurl', 'set-ai-model', 'set-ai-temp'].forEach((id) => {
+    ['set-ai-baseurl', 'set-ai-model', 'set-ai-key', 'set-ai-temp'].forEach((id) => {
       document.getElementById(id).addEventListener('input', () => {
+        clearTestAiStatus();
         document.getElementById('temp-display').textContent = document.getElementById('set-ai-temp').value;
         updateEffectiveParamsPreview();
       });
+    });
+
+    testAiBtn?.addEventListener('click', async () => {
+      const provider = document.getElementById('set-ai-provider').value;
+      const baseUrl = document.getElementById('set-ai-baseurl').value.trim();
+      const model = document.getElementById('set-ai-model').value.trim();
+      const apiKey = document.getElementById('set-ai-key').value.trim();
+      const temperature = Number(document.getElementById('set-ai-temp').value);
+
+      if (provider === 'demo') return;
+      if (provider === 'gemini' && !apiKey) {
+        setTestAiStatus('✕ 請先填入 Gemini API Key', 'error');
+        return;
+      }
+      if (provider === 'openai' && !baseUrl) {
+        setTestAiStatus('✕ 請先填入 Endpoint Base URL', 'error');
+        return;
+      }
+
+      if (testAiAbortController) {
+        testAiAbortController.abort();
+      }
+      const controller = new AbortController();
+      testAiAbortController = controller;
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      const startedAt = performance.now();
+
+      testAiBtn.disabled = true;
+      testAiBtn.textContent = '測試中…';
+      setTestAiStatus('正在測試連線…', 'pending');
+
+      try {
+        let res;
+        if (provider === 'gemini') {
+          const base = (baseUrl || AI_DEFAULTS.gemini.baseUrl).replace(/\/$/, '');
+          const url = `${base}/models/${encodeURIComponent(model || AI_DEFAULTS.gemini.model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: 'Reply with {"ok":true}' }] }],
+              generationConfig: {
+                temperature,
+                responseMimeType: 'application/json',
+              },
+            }),
+          });
+        } else {
+          const base = baseUrl.replace(/\/$/, '');
+          const headers = { 'Content-Type': 'application/json' };
+          if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+          res = await fetch(`${base}/chat/completions`, {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+              model: model || AI_DEFAULTS.openai.model,
+              temperature,
+              response_format: { type: 'json_object' },
+              messages: [{ role: 'user', content: 'Reply with {"ok":true}' }],
+            }),
+          });
+        }
+
+        if (res.ok) {
+          const ms = Math.round(performance.now() - startedAt);
+          setTestAiStatus(`✓ 連線成功（${ms} ms）`, 'ok');
+        } else {
+          let detail = '';
+          try {
+            const errJson = await res.json();
+            const rawMsg = errJson?.error?.message || errJson?.message;
+            if (rawMsg) detail = String(rawMsg).slice(0, 100);
+          } catch {
+            // ignore non-JSON error body
+          }
+          setTestAiStatus(`✕ 連線失敗（HTTP ${res.status}）${detail ? `：${detail}` : ''}`, 'error');
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError') {
+          setTestAiStatus('✕ 連線逾時（超過 12 秒），請檢查網路或端點設定', 'error');
+        } else {
+          setTestAiStatus('✕ 無法連線（網路異常或目標 API 未開放瀏覽器 CORS）', 'error');
+        }
+      } finally {
+        clearTimeout(timeoutId);
+        if (testAiAbortController === controller) {
+          testAiAbortController = null;
+        }
+        testAiBtn.disabled = false;
+        testAiBtn.textContent = '測試連線';
+      }
     });
 
     document.getElementById('ai-form').addEventListener('submit', (e) => {
@@ -1491,10 +1725,17 @@
 
     // Data controls & native <dialog>
     document.getElementById('reset-demo-btn').addEventListener('click', () => {
-      state = createDemoState();
+      if (
+        !state.isDemoData &&
+        state.entries.length > 0 &&
+        !window.confirm('載入範例資料會覆蓋目前紀錄（解析設定會保留），確定要繼續嗎？')
+      ) {
+        return;
+      }
+      state = createDemoState(state.settings);
       saveState();
       renderAll();
-      showToast('已重置為 21 天範例資料。');
+      showToast('已載入 21 天範例資料。');
     });
 
     document.getElementById('export-json-btn').addEventListener('click', () => {
