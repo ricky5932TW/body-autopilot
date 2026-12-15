@@ -6,7 +6,7 @@ Body Autopilot started from the verified `v0.1-demo` static mobile-first prototy
 
 ## Phases
 
-- [ ] **Phase 1: HTTPS Deployment & Real-Gym Validation** - Verify `v0.2-trainer-sync` over Vercel HTTPS + PWA manifest + Private Blob `/api/state`, and field-test PyrLK bar-path tracking, RecoFit DSP / template scoring, GIF archiving, and Taiwan meal logging in real workouts
+- [ ] **Phase 1: HTTPS Deployment & Real-Gym Validation** - Vercel HTTPS (`https://body-autopilot.vercel.app`, SSO protected) + Private Blob `/api/state` live; next step is 2–3 day real-gym field testing of PyrLK bar-path tracking, RecoFit DSP / template scoring, GIF archiving, and Taiwan meal logging
 - [ ] **Phase 2: Cloud Sync, Secure AI Routes & Scheduled Analysis** - Build on the `CLOUD-01` Private Blob MVP with Vercel Cron scheduled batch parsing, secure server-side AI routes, multimodal meal parsing, and optional Turso/Supabase migration
 
 ## Phase Details
@@ -23,7 +23,7 @@ Body Autopilot started from the verified `v0.1-demo` static mobile-first prototy
 **Plans**: 2 plans
 
 Plans:
-- [ ] 01-01: Push `v0.2-trainer-sync` to GitHub and verify Vercel HTTPS + Private Blob (`BLOB_READ_WRITE_TOKEN`) deployment with PWA & Permissions-Policy headers
+- [x] 01-01: Push `v0.2-trainer-sync` to GitHub and verify Vercel HTTPS (`https://body-autopilot.vercel.app`, SSO protected) + Private Blob (`body-autopilot-store`, `hkg1`) deployment with PWA & Permissions-Policy headers
 - [ ] 01-02: Real-gym 2–3 day validation checklist (PyrLK optical-flow tracking + front/rear camera switching, RecoFit DSP segmentation / template scoring, GIF export quality & date stamp, and Taiwan dining parser gaps)
 
 ### Phase 2: Cloud Sync, Secure AI Routes & Scheduled Analysis

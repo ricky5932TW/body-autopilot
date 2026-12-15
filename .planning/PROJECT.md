@@ -23,7 +23,7 @@
 
 ### Active
 
-- [ ] **Phase 1**: 確認 Vercel HTTPS（含 `BLOB_READ_WRITE_TOKEN`）部署並釘選為手機 PWA，帶進健身房實測 2–3 天驗證新版 PyrLK ＋ 加速度計引擎與真實痛點
+- [ ] **Phase 1**: 已完成 Vercel HTTPS（`https://body-autopilot.vercel.app`，啟用 SSO 保護）與 Private Blob（`body-autopilot-store` / `/api/state`）部署；待釘選為手機 PWA 並帶進健身房實測 2–3 天驗證新版 PyrLK ＋ 加速度計引擎與真實痛點
 - [ ] **Phase 2**: 狀態持久化已先以 Vercel Private Blob 落地輕量版，後續視資料規模決定是否遷移至 Turso／Supabase，並實作後端定時 Cron 與安全 AI API Route
 
 ### Out of Scope
@@ -51,7 +51,7 @@
 | 手機優先單欄殼層（max-width 460px） | 健身房單手操作與隨時丟紀錄為主場景 | ✓ Good |
 | 以 PyrLK 光流 ＋ 自適應加速度計／RecoFit DSP 取代 MediaPipe 與預設動作清單 | 降低手機端運算與架設門檻，並以示範樣板評分與 GIF 歸檔支援任意自由重量動作 | ✓ Good |
 | 先以 Vercel Private Blob (`/api/state`) 落地輕量雲端同步 | 讓跨裝置狀態同步先行可用，後續視資料規模再決定是否升級 Turso／Supabase | ✓ Good |
-| 先靜態部署 HTTPS 實測再建完整後端 Cron 與 AI 路由 | 避免未經健身房實測即過度開發資料庫與排程 | — Pending |
+| 先部署 Vercel HTTPS 與 Private Blob 實測再建完整後端 Cron 與 AI 路由 | 避免未經健身房實測即過度開發資料庫與排程 | ✓ Deployed (gym validation pending) |
 
 ---
 *Last updated: 2026-12-16 after v0.2-trainer-sync milestone*

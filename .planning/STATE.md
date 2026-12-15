@@ -7,8 +7,8 @@ progress:
   total_phases: 2
   completed_phases: 0
   total_plans: 2
-  completed_plans: 0
-  percent: 35
+  completed_plans: 1
+  percent: 50
 ---
 
 # Project State
@@ -23,11 +23,11 @@ See: .planning/PROJECT.md (updated 2026-12-16)
 ## Current Position
 
 Phase: 1 of 2 (HTTPS Deployment & Real-Gym Validation)
-Plan: 0 of 2 in current phase
-Status: `v0.2-trainer-sync` shipped; ready to push milestone, verify Vercel HTTPS + Private Blob `/api/state`, and start real-gym validation
-Last activity: 2026-12-16 — Synced GSD `.planning/` state for `v0.2-trainer-sync` milestone (PyrLK tracker, RecoFit DSP, GIF archive, Vercel Private Blob sync)
+Plan: 1 of 2 in current phase (`01-01` done)
+Status: `v0.2-trainer-sync` live on Vercel HTTPS (`https://body-autopilot.vercel.app`, SSO protected) with Private Blob `body-autopilot-store` (`hkg1`) verified; ready for Plan `01-02` real-gym validation
+Last activity: 2026-12-16 — Marked Plan `01-01` and `DEPLOY-01` complete after confirming Vercel HTTPS + Private Blob `/api/state` deployment
 
-Progress: [███░░░░░░░] 35%
+Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
@@ -50,18 +50,18 @@ Progress: [███░░░░░░░] 35%
 
 - `v0.1-demo`: Validated 4-tab mobile-first UI (`上傳` / `重訓儀` / `趨勢` / `設定`) and initial prototype on `http://localhost:4173/`.
 - `v0.2-trainer-sync`: Removed MediaPipe tab, touch simulation, and preset exercises; replaced with PyrLK optical-flow bar-path tracking (front/rear camera switching, decayed centerline, accel colors), adaptive accelerometer + RecoFit DSP segmentation + demo template scoring, and Median-Cut + Floyd-Steinberg GIF archive with date stamp.
-- `v0.2-trainer-sync`: Shipped lightweight cloud sync MVP via Vercel Private Blob (`/api/state`, `@vercel/blob ^2.9.0`), defaulted to local mode with quick AI switch, and added auto-scheduler.
-- Deployment strategy: Verify Vercel HTTPS + Private Blob deployment and complete 2–3 days of real-gym testing before building server-side Cron and AI routes.
+- `v0.2-trainer-sync`: Shipped lightweight cloud sync MVP via Vercel Private Blob (`/api/state`, `@vercel/blob ^2.9.0`, store `body-autopilot-store` in `hkg1`), deployed to `https://body-autopilot.vercel.app` with Vercel SSO protection, defaulted to local mode with quick AI switch, and added auto-scheduler.
+- Deployment strategy: Complete 2–3 days of real-gym testing on the live Vercel HTTPS deployment before building server-side Cron and AI routes.
 
 ### Pending Todos
 
-- 確認 Vercel 專案連線與 `BLOB_READ_WRITE_TOKEN` 設定，驗證 `/api/state` 線上讀寫與 HTTPS PWA（`DEPLOY-01` / `DEPLOY-02`）。
+- 於手機實機（iOS Safari / Android Chrome）開啟 `https://body-autopilot.vercel.app` 釘選為 PWA，並驗證 `camera`、`accelerometer`、`gyroscope` 權限（`DEPLOY-02`）。
 - 執行 2–3 天健身房實測：驗證 PyrLK 光流追蹤、前後鏡頭切換、RecoFit DSP 分段／樣板評分、GIF 存檔畫質與台灣飲食解析缺口（`GYM-01` / `GYM-02` / `GYM-03`）。
 - 規劃 Phase 2 Server-side AI Routes、Vercel Cron 與視資料規模評估 Turso／Supabase 遷移（`CLOUD-02` / `CLOUD-03` / `CLOUD-04`）。
 
 ### Blockers/Concerns
 
-- Vercel 線上環境的 `BLOB_READ_WRITE_TOKEN` 與實機 HTTPS 權限（`getUserMedia` / `DeviceMotionEvent`）仍待部署後實測確認。
+- 手機實機 HTTPS 感測與相機權限（`getUserMedia` / `DeviceMotionEvent`）仍待健身房現場實測確認。
 
 ## Deferred Items
 

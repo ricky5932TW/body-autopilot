@@ -7,7 +7,7 @@
 
 ### Phase 1: HTTPS Deployment & Real-Gym Validation
 
-- [ ] **DEPLOY-01**: User can access the app over Vercel HTTPS (with `BLOB_READ_WRITE_TOKEN` configured for `/api/state`) and install it to the mobile home screen via Web App Manifest (`origin` repo `ricky5932TW/body-autopilot` linked; pending Vercel live check)
+- [x] **DEPLOY-01**: User can access the app over Vercel HTTPS (`https://body-autopilot.vercel.app`, Vercel SSO protected, `body-autopilot-store` Private Blob `hkg1` + `BLOB_READ_WRITE_TOKEN` configured and verified for `/api/state`) and install it to the mobile home screen via Web App Manifest
 - [ ] **DEPLOY-02**: Browser permissions (`camera`, `accelerometer`, `gyroscope`) work on real mobile devices (iOS Safari / Android Chrome) over HTTPS
 - [ ] **GYM-01**: Validate PyrLK optical-flow bar-path tracking, front/rear camera switching, FPS stability, and GIF archive (Median-Cut + Floyd-Steinberg + date stamp) in real gym lighting
 - [ ] **GYM-02**: Validate adaptive accelerometer + RecoFit DSP segmentation + demo template scoring and turnaround/runaway voice cues when mounted on body/bench/bar
@@ -36,7 +36,7 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| DEPLOY-01 | Phase 1 | Pending |
+| DEPLOY-01 | Phase 1 | Done |
 | DEPLOY-02 | Phase 1 | Pending |
 | GYM-01 | Phase 1 | Pending |
 | GYM-02 | Phase 1 | Pending |
