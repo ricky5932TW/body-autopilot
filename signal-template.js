@@ -3,6 +3,7 @@
 
   const RESAMPLE_LEN = 64;
   const DTW_BAND = 6;
+  const FS_TARGET = 50; // 50 Hz uniform resampling rate for IMU DSP
 
   function clamp(v, min, max) {
     return v < min ? min : v > max ? max : v;
@@ -15,11 +16,37 @@
     return sorted.length & 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
   }
 
+  function percentile(arr, p) {
+    if (!arr.length) return 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    const idx = clamp((p / 100) * (sorted.length - 1), 0, sorted.length - 1);
+    const lo = Math.floor(idx);
+    const hi = Math.min(sorted.length - 1, lo + 1);
+    const frac = idx - lo;
+    return sorted[lo] * (1 - frac) + sorted[hi] * frac;
+  }
+
   function mean(arr) {
     if (!arr.length) return 0;
     let s = 0;
     for (let i = 0; i < arr.length; i += 1) s += arr[i];
     return s / arr.length;
+  }
+
+  function stdDev(arr, m) {
+    if (arr.length < 2) return 0;
+    let s2 = 0;
+    for (let i = 0; i < arr.length; i += 1) {
+      const d = arr[i] - m;
+      s2 += d * d;
+    }
+    return Math.sqrt(s2 / arr.length);
+  }
+
+  function zNormalize(arr) {
+    const m = mean(arr);
+    const sd = Math.max(0.1, stdDev(arr, m));
+    return arr.map((v) => (v - m) / sd);
   }
 
   function resampleArray(values, outLen = RESAMPLE_LEN) {
@@ -57,7 +84,7 @@
         let d2 = 0;
         for (let c = 0; c < numCh; c += 1) {
           const diff = curveA[c][i] - curveB[c][j];
-          const sig = sigmaBands ? Math.max(0.14, sigmaBands[c][j]) : 0.28;
+          const sig = sigmaBands ? Math.max(0.22, sigmaBands[c][j]) : 0.45;
           d2 += (diff / sig) * (diff / sig);
         }
         const localCost = Math.sqrt(d2 / numCh);
@@ -113,12 +140,10 @@
       return { trimmedPoints: [], reps: [], trimSummary: { totalPts: points.length, keptPts: 0, droppedEdgeReps: 0 } };
     }
 
-    // 1. Find alternating local extrema (top/bottom turnarounds) with hysteresis prominence
     const promMin = Math.max(10, totalSpan * 0.22);
-    const extrema = []; // { idx, type: 'top' | 'bot', val }
-    let lookingFor = 'bot'; // In image coords, smaller y is higher (top), larger y is lower (bottom)
+    const extrema = [];
+    let lookingFor = 'bot';
 
-    // Determine initial direction from first prominent move
     let initMin = ySmooth[0];
     let initMax = ySmooth[0];
     let initMinIdx = 0;
@@ -127,13 +152,11 @@
       if (ySmooth[i] < initMin) { initMin = ySmooth[i]; initMinIdx = i; }
       if (ySmooth[i] > initMax) { initMax = ySmooth[i]; initMaxIdx = i; }
       if (initMax - ySmooth[0] > promMin) {
-        // Went down first (eccentric start, e.g., squat/bench)
         extrema.push({ idx: initMinIdx, type: 'top', val: initMin });
         lookingFor = 'bot';
         break;
       }
       if (ySmooth[0] - initMin > promMin) {
-        // Went up first (concentric start, e.g., deadlift/row)
         extrema.push({ idx: initMaxIdx, type: 'bot', val: initMax });
         lookingFor = 'top';
         break;
@@ -171,7 +194,6 @@
       }
     }
 
-    // Flush the trailing final turnaround extremum at the end of the last rep
     if (extrema.length > 0 && candIdx > extrema[extrema.length - 1].idx) {
       const lastExt = extrema[extrema.length - 1];
       if (Math.abs(candVal - lastExt.val) >= promMin) {
@@ -179,15 +201,12 @@
       }
     }
 
-    // Refine start & end turnaround indices (snap out of flat dwell regions at start/end)
-    // A rep is spanned by extrema[k] -> extrema[k+1] -> extrema[k+2] (same type at both ends)
     const rawReps = [];
     for (let k = 0; k + 2 < extrema.length; k += 2) {
       const eStart = extrema[k];
       const eMid = extrema[k + 1];
       const eEnd = extrema[k + 2];
 
-      // Trim idle plateau before eStart / after eEnd by snapping toward active slope
       const spanA = Math.abs(eMid.val - eStart.val);
       const spanB = Math.abs(eEnd.val - eMid.val);
       const repRom = Math.max(spanA, spanB);
@@ -223,7 +242,6 @@
       return { trimmedPoints: [], reps: [], trimSummary: { totalPts: points.length, keptPts: 0, droppedEdgeReps: 0 } };
     }
 
-    // 2. Edge unrack/rerack outlier rejection when we have >= 3 candidate reps
     let cleanReps = rawReps;
     let droppedEdgeReps = 0;
     if (rawReps.length >= 3) {
@@ -277,11 +295,9 @@
     const dxNorm = new Array(n);
     const aNorm = new Array(n);
     for (let i = 0; i < n; i += 1) {
-      // Normalized vertical position: 0 = bottom (maxY), 1 = top (minY)
       yNorm[i] = (maxY - pts[i].y) / rom;
       dxNorm[i] = (pts[i].x - meanX) / rom;
-      const aVert = Number.isFinite(pts[i].aVert) ? pts[i].aVert : 0;
-      aNorm[i] = aVert;
+      aNorm[i] = Number.isFinite(pts[i].aVert) ? pts[i].aVert : 0;
     }
     const maxAbsA = Math.max(1e-3, ...aNorm.map((v) => Math.abs(v)));
     const aScaled = aNorm.map((v) => v / maxAbsA);
@@ -292,7 +308,7 @@
       : 0.5;
 
     return {
-      channels: resampled, // [yNorm[64], dxNorm[64], aScaled[64]]
+      channels: resampled,
       durSec,
       romPx: rom,
       maxDriftPx: maxDrift,
@@ -340,16 +356,13 @@
     if (!template || !template.mu) return null;
     const feat = extractBarPathRepFeatures(rep);
 
-    // 1. Shape & Path DTW distance (0..100)
     const dtwDist = bandedDtwDistance(feat.channels, template.mu, template.sigma, DTW_BAND);
     const shapeScore = Math.round(clamp(100 * Math.exp(-0.55 * Math.max(0, dtwDist - 0.18)), 0, 100));
 
-    // 2. Tempo & Split Consistency (0..100)
     const durErr = Math.abs(feat.durSec - template.meanDurSec) / Math.max(0.4, template.meanDurSec);
     const splitErr = Math.abs(feat.splitRatio - template.meanSplitRatio);
     const tempoScore = Math.round(clamp(100 * Math.exp(-1.5 * durErr - 2.2 * splitErr), 0, 100));
 
-    // 3. ROM & Accel Intensity Consistency (0..100)
     const romErr = Math.abs(feat.romPx - template.meanRomPx) / Math.max(12, template.meanRomPx);
     const accErr = Math.abs(feat.peakAccel - template.meanPeakAccel) / Math.max(20, template.meanPeakAccel);
     const intensityScore = Math.round(clamp(100 * Math.exp(-1.4 * romErr - 0.85 * accErr), 0, 100));
@@ -358,174 +371,539 @@
     return { total, shapeScore, tempoScore, intensityScore, durSec: feat.durSec, romPx: feat.romPx };
   }
 
-  // ---------- 2. MMC / Inertial Accelerometer Signal Definition, Trimming & Segmentation ----------
+  // ---------- 2. Principled DSP MMC Segmentation (Butterworth Filtfilt + PCA + RecoFit ACF + Z-DTW) ----------
+
+  // Second-order Butterworth biquad coefficients via Bilinear Transform
+  function designButterworth2(type, fc, fs) {
+    const omega = 2 * Math.PI * fc / fs;
+    const sn = Math.sin(omega);
+    const cs = Math.cos(omega);
+    const alpha = sn / (2 * Math.SQRT1_2); // Q = 1/sqrt(2) for maximally flat Butterworth
+
+    let b0; let b1; let b2;
+    if (type === 'lowpass') {
+      b0 = (1 - cs) * 0.5;
+      b1 = 1 - cs;
+      b2 = (1 - cs) * 0.5;
+    } else {
+      b0 = (1 + cs) * 0.5;
+      b1 = -(1 + cs);
+      b2 = (1 + cs) * 0.5;
+    }
+    const a0 = 1 + alpha;
+    const a1 = -2 * cs;
+    const a2 = 1 - alpha;
+
+    return {
+      b0: b0 / a0,
+      b1: b1 / a0,
+      b2: b2 / a0,
+      a1: a1 / a0,
+      a2: a2 / a0,
+    };
+  }
+
+  function applyBiquad(x, coef) {
+    const n = x.length;
+    const y = new Float64Array(n);
+    // Exact Direct Form II Transposed steady-state initialization for DC input x[0]
+    const dc = x[0];
+    const denom = 1 + coef.a1 + coef.a2;
+    const gain = Math.abs(denom) > 1e-9 ? (coef.b0 + coef.b1 + coef.b2) / denom : 0;
+    let z2 = (coef.b2 - coef.a2 * gain) * dc;
+    let z1 = (coef.b1 - coef.a1 * gain) * dc + z2;
+    for (let i = 0; i < n; i += 1) {
+      const xi = x[i];
+      const yi = coef.b0 * xi + z1;
+      z1 = coef.b1 * xi - coef.a1 * yi + z2;
+      z2 = coef.b2 * xi - coef.a2 * yi;
+      y[i] = yi;
+    }
+    return y;
+  }
+
+  // Zero-phase forward-backward IIR filtering (filtfilt) with odd-reflected boundary padding
+  function filtfiltBiquad(signal, coef) {
+    const n = signal.length;
+    if (n < 6) return Float64Array.from(signal);
+    const padLen = Math.min(75, n - 1);
+    const padded = new Float64Array(n + padLen * 2);
+
+    const x0 = signal[0];
+    const xEnd = signal[n - 1];
+    for (let i = 0; i < padLen; i += 1) {
+      padded[i] = 2 * x0 - signal[padLen - i];
+    }
+    for (let i = 0; i < n; i += 1) {
+      padded[padLen + i] = signal[i];
+    }
+    for (let i = 0; i < padLen; i += 1) {
+      padded[padLen + n + i] = 2 * xEnd - signal[n - 2 - i];
+    }
+
+    const fwd = applyBiquad(padded, coef);
+    fwd.reverse();
+    const bwd = applyBiquad(fwd, coef);
+    bwd.reverse();
+
+    return bwd.slice(padLen, padLen + n);
+  }
+
+  const HPF_015 = designButterworth2('highpass', 0.15, FS_TARGET);
+  const LPF_350 = designButterworth2('lowpass', 3.50, FS_TARGET);
+
+  function bandpassZeroPhase(signal) {
+    // Remove static gravity/DC mean first so HPF boundary transients are zero
+    const m = mean(signal);
+    const centered = new Float64Array(signal.length);
+    for (let i = 0; i < signal.length; i += 1) centered[i] = signal[i] - m;
+    const hp = filtfiltBiquad(centered, HPF_015);
+    return filtfiltBiquad(hp, LPF_350);
+  }
+
+  // Resample irregular-timestamp samples to uniform 50 Hz grid
+  function resampleUniform50Hz(samples) {
+    const t0 = samples[0].tSec;
+    const tEnd = samples[samples.length - 1].tSec;
+    const dur = tEnd - t0;
+    if (dur < 0.5) return null;
+
+    const dt = 1 / FS_TARGET;
+    const N = Math.floor(dur * FS_TARGET) + 1;
+    const has3Axis = Number.isFinite(samples[0].ax)
+      && Number.isFinite(samples[0].ay)
+      && Number.isFinite(samples[0].az);
+
+    const tGrid = new Float64Array(N);
+    const ax = has3Axis ? new Float64Array(N) : null;
+    const ay = has3Axis ? new Float64Array(N) : null;
+    const az = has3Axis ? new Float64Array(N) : null;
+    const aDom = new Float64Array(N);
+    const jerk = new Float64Array(N);
+
+    let srcIdx = 0;
+    for (let i = 0; i < N; i += 1) {
+      const t = t0 + i * dt;
+      tGrid[i] = t;
+      while (srcIdx + 1 < samples.length - 1 && samples[srcIdx + 1].tSec < t) {
+        srcIdx += 1;
+      }
+      const s0 = samples[srcIdx];
+      const s1 = samples[Math.min(samples.length - 1, srcIdx + 1)];
+      const span = s1.tSec - s0.tSec;
+      const frac = span > 1e-6 ? clamp((t - s0.tSec) / span, 0, 1) : 0;
+
+      aDom[i] = (s0.aDom || 0) * (1 - frac) + (s1.aDom || 0) * frac;
+      jerk[i] = (s0.jerk || 0) * (1 - frac) + (s1.jerk || 0) * frac;
+      if (has3Axis) {
+        ax[i] = s0.ax * (1 - frac) + s1.ax * frac;
+        ay[i] = s0.ay * (1 - frac) + s1.ay * frac;
+        az[i] = s0.az * (1 - frac) + s1.az * frac;
+      }
+    }
+
+    return { N, tGrid, has3Axis, ax, ay, az, aDom, jerk };
+  }
+
+  // Symmetric 3x3 Jacobi eigendecomposition -> returns principal eigenvector v1
+  function principalAxisPca3(x, y, z) {
+    const n = x.length;
+    const mx = mean(x);
+    const my = mean(y);
+    const mz = mean(z);
+
+    let c00 = 0; let c01 = 0; let c02 = 0;
+    let c11 = 0; let c12 = 0; let c22 = 0;
+    for (let i = 0; i < n; i += 1) {
+      const dx = x[i] - mx;
+      const dy = y[i] - my;
+      const dz = z[i] - mz;
+      c00 += dx * dx;
+      c01 += dx * dy;
+      c02 += dx * dz;
+      c11 += dy * dy;
+      c12 += dy * dz;
+      c22 += dz * dz;
+    }
+
+    const A = [
+      [c00, c01, c02],
+      [c01, c11, c12],
+      [c02, c12, c22],
+    ];
+    const V = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+
+    for (let sweep = 0; sweep < 15; sweep += 1) {
+      const pairs = [[0, 1], [0, 2], [1, 2]];
+      for (const [p, q] of pairs) {
+        const apq = A[p][q];
+        if (Math.abs(apq) < 1e-12) continue;
+        const tau = (A[q][q] - A[p][p]) / (2 * apq);
+        const t = tau >= 0
+          ? 1 / (tau + Math.sqrt(1 + tau * tau))
+          : -1 / (-tau + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t);
+        const s = t * c;
+
+        const app = A[p][p];
+        const aqq = A[q][q];
+        A[p][p] = app - t * apq;
+        A[q][q] = aqq + t * apq;
+        A[p][q] = 0;
+        A[q][p] = 0;
+
+        for (let r = 0; r < 3; r += 1) {
+          if (r === p || r === q) continue;
+          const arp = A[r][p];
+          const arq = A[r][q];
+          A[r][p] = c * arp - s * arq;
+          A[p][r] = A[r][p];
+          A[r][q] = s * arp + c * arq;
+          A[q][r] = A[r][q];
+        }
+
+        for (let r = 0; r < 3; r += 1) {
+          const vrp = V[r][p];
+          const vrq = V[r][q];
+          V[r][p] = c * vrp - s * vrq;
+          V[r][q] = s * vrp + c * vrq;
+        }
+      }
+    }
+
+    let bestCol = 0;
+    if (A[1][1] > A[bestCol][bestCol]) bestCol = 1;
+    if (A[2][2] > A[bestCol][bestCol]) bestCol = 2;
+
+    const axis = [V[0][bestCol], V[1][bestCol], V[2][bestCol]];
+    const norm = Math.hypot(axis[0], axis[1], axis[2]) || 1;
+    return [axis[0] / norm, axis[1] / norm, axis[2] / norm];
+  }
+
+  // Unbiased normalized autocorrelation period estimator (Morris et al., CHI 2014 RecoFit)
+  function estimatePeriodAcf(signal, fs = FS_TARGET) {
+    const n = signal.length;
+    const minLag = Math.round(0.6 * fs);
+    const maxLag = Math.min(Math.round(8.0 * fs), Math.floor(n * 0.65));
+    if (maxLag <= minLag + 4) return null;
+
+    const m = mean(signal);
+    const centered = new Float64Array(n);
+    let varSum = 0;
+    for (let i = 0; i < n; i += 1) {
+      const d = signal[i] - m;
+      centered[i] = d;
+      varSum += d * d;
+    }
+    if (varSum < 1e-6) return null;
+
+    const acf = new Float64Array(maxLag + 1);
+    for (let lag = minLag; lag <= maxLag; lag += 1) {
+      let num = 0;
+      let normA = 0;
+      let normB = 0;
+      const limit = n - lag;
+      for (let i = 0; i < limit; i += 1) {
+        const a = centered[i];
+        const b = centered[i + lag];
+        num += a * b;
+        normA += a * a;
+        normB += b * b;
+      }
+      const denom = Math.sqrt(normA * normB);
+      acf[lag] = denom > 1e-9 ? num / denom : 0;
+    }
+
+    const peaks = [];
+    for (let lag = minLag + 1; lag < maxLag; lag += 1) {
+      if (acf[lag] > acf[lag - 1] && acf[lag] >= acf[lag + 1] && acf[lag] >= 0.20) {
+        peaks.push({ lag, val: acf[lag] });
+      }
+    }
+    if (peaks.length === 0) return null;
+
+    const maxPeak = Math.max(...peaks.map((p) => p.val));
+    // Choose the FIRST prominent peak >= 65% of global ACF max to avoid locking onto 2*T0 harmonic
+    const fundamental = peaks.find((p) => p.val >= 0.65 * maxPeak) || peaks[0];
+    return fundamental.lag / fs;
+  }
+
+  // Standard prominence + min-distance peak detector
+  function detectProminentPeaks(signal, minDistSamples, minProminence) {
+    const n = signal.length;
+    const candidates = [];
+    for (let i = 1; i < n - 1; i += 1) {
+      if (signal[i] > signal[i - 1] && signal[i] >= signal[i + 1]) {
+        // Compute topographic prominence within a +/- minDistSamples neighborhood
+        let leftMin = signal[i];
+        for (let l = i - 1; l >= Math.max(0, i - minDistSamples); l -= 1) {
+          if (signal[l] < leftMin) leftMin = signal[l];
+          if (signal[l] > signal[i]) break;
+        }
+        let rightMin = signal[i];
+        for (let r = i + 1; r <= Math.min(n - 1, i + minDistSamples); r += 1) {
+          if (signal[r] < rightMin) rightMin = signal[r];
+          if (signal[r] > signal[i]) break;
+        }
+        const prom = signal[i] - Math.max(leftMin, rightMin);
+        if (prom >= minProminence) {
+          candidates.push({ idx: i, val: signal[i], prom });
+        }
+      }
+    }
+
+    // Greedy non-maximum suppression by peak value
+    candidates.sort((a, b) => b.val - a.val);
+    const chosen = [];
+    for (const cand of candidates) {
+      if (chosen.every((p) => Math.abs(p.idx - cand.idx) >= minDistSamples)) {
+        chosen.push(cand);
+      }
+    }
+    chosen.sort((a, b) => a.idx - b.idx);
+    return chosen;
+  }
+
   /**
-   * Trim leading/trailing dead-time from raw [{ tSec, aDom, jerk }] samples and segment clean reps.
-   * Uses adaptive noise floor sigmaNoise to gate active intervals, snaps to zero crossings,
-   * and rejects partial setup/put-down edge reps.
+   * Principled DSP trimming & cycle segmentation for IMU sets
+   * (handles symmetric AND asymmetric fast-concentric + slow-eccentric lifts).
    */
-  function trimAndSegmentMmc(samples, sigmaNoise = 0.10) {
-    if (!Array.isArray(samples) || samples.length < 24) {
-      return { trimmedSamples: [], reps: [], trimSummary: { totalSamples: samples?.length || 0, keptSamples: 0, droppedEdgeReps: 0 } };
+  function trimAndSegmentMmc(samples, _sigmaNoise = 0.10, opts = {}) {
+    if (!Array.isArray(samples) || samples.length < 20) {
+      return {
+        trimmedSamples: [],
+        reps: [],
+        periodSec: null,
+        pcaAxis: null,
+        trimSummary: { totalSamples: samples?.length || 0, keptSamples: 0, droppedEdgeReps: 0 },
+      };
     }
 
-    const noise = clamp(sigmaNoise || 0.10, 0.04, 0.45);
-    const absVals = samples.map((s) => Math.abs(s.aDom));
-    const maxAbs = Math.max(...absVals);
-    if (maxAbs < Math.max(0.55, 4.5 * noise)) {
-      return { trimmedSamples: [], reps: [], trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 } };
+    const uniform = resampleUniform50Hz(samples);
+    if (!uniform || uniform.N < 35) {
+      return {
+        trimmedSamples: [],
+        reps: [],
+        periodSec: null,
+        pcaAxis: null,
+        trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 },
+      };
     }
 
-    const gateEnter = Math.max(4.2 * noise, 0.22 * maxAbs);
-    const gateExit = Math.max(2.0 * noise, 0.10 * maxAbs);
+    const { N, tGrid, has3Axis, ax, ay, az, aDom, jerk } = uniform;
 
-    // 1. Find global active span [firstActive, lastActive] snapped outward to zero-crossings / quiet points
-    let firstActive = -1;
-    let hold = 0;
-    for (let i = 0; i < samples.length; i += 1) {
-      if (Math.abs(samples[i].aDom) >= gateEnter) {
-        hold += 1;
-        if (hold >= 2) {
-          firstActive = i - 1;
-          break;
-        }
-      } else {
-        hold = 0;
+    // 1. Zero-phase 0.15 - 3.5 Hz Butterworth Bandpass Filter on every axis
+    let sig;
+    let pcaAxis = null;
+    if (has3Axis) {
+      const fx = bandpassZeroPhase(ax);
+      const fy = bandpassZeroPhase(ay);
+      const fz = bandpassZeroPhase(az);
+      pcaAxis = principalAxisPca3(fx, fy, fz);
+      sig = new Float64Array(N);
+      for (let i = 0; i < N; i += 1) {
+        sig[i] = fx[i] * pcaAxis[0] + fy[i] * pcaAxis[1] + fz[i] * pcaAxis[2];
+      }
+    } else {
+      sig = bandpassZeroPhase(aDom);
+    }
+
+    // Canonical polarity alignment: dominant impulse (higher 98th vs 2nd percentile magnitude) is positive
+    const p98 = percentile(sig, 98);
+    const p02 = percentile(sig, 2);
+    if (Math.abs(p02) > Math.abs(p98) * 1.05) {
+      for (let i = 0; i < N; i += 1) sig[i] = -sig[i];
+      if (pcaAxis) pcaAxis = [-pcaAxis[0], -pcaAxis[1], -pcaAxis[2]];
+    }
+
+    // 2. Short-time RMS energy envelope (0.5s centered window) for Start/End Trimming
+    const halfWin = Math.round(0.25 * FS_TARGET); // 12 samples -> 25-sample window (0.5s)
+    const rmsEnv = new Float64Array(N);
+    for (let i = 0; i < N; i += 1) {
+      const lo = Math.max(0, i - halfWin);
+      const hi = Math.min(N - 1, i + halfWin);
+      let s2 = 0;
+      for (let k = lo; k <= hi; k += 1) s2 += sig[k] * sig[k];
+      rmsEnv[i] = Math.sqrt(s2 / (hi - lo + 1));
+    }
+
+    const noiseRms = percentile(rmsEnv, 15);
+    const peakRms = percentile(rmsEnv, 95);
+    if (peakRms < Math.max(0.25, noiseRms * 2.0)) {
+      return {
+        trimmedSamples: [],
+        reps: [],
+        periodSec: null,
+        pcaAxis,
+        trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 },
+      };
+    }
+
+    const eThresh = Math.max(2.0 * noiseRms, 0.15 * peakRms);
+    let activeStart = -1;
+    let activeEnd = -1;
+    for (let i = 0; i < N; i += 1) {
+      if (rmsEnv[i] >= eThresh) {
+        activeStart = i;
+        break;
       }
     }
-    if (firstActive < 0) {
-      return { trimmedSamples: [], reps: [], trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 } };
-    }
-
-    let lastActive = -1;
-    hold = 0;
-    for (let i = samples.length - 1; i >= firstActive; i -= 1) {
-      if (Math.abs(samples[i].aDom) >= gateEnter) {
-        hold += 1;
-        if (hold >= 2) {
-          lastActive = i + 1;
-          break;
-        }
-      } else {
-        hold = 0;
-      }
-    }
-    if (lastActive <= firstActive) lastActive = samples.length - 1;
-
-    // Snap outward to nearest zero crossing or quiet point (<= gateExit) within 0.45s
-    while (firstActive > 0 && Math.abs(samples[firstActive].aDom) > gateExit) {
-      if (samples[firstActive].aDom * samples[firstActive - 1].aDom <= 0) break;
-      firstActive -= 1;
-    }
-    while (lastActive < samples.length - 1 && Math.abs(samples[lastActive].aDom) > gateExit) {
-      if (samples[lastActive].aDom * samples[lastActive + 1].aDom <= 0) break;
-      lastActive += 1;
-    }
-
-    const active = samples.slice(firstActive, lastActive + 1);
-    if (active.length < 18) {
-      return { trimmedSamples: [], reps: [], trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 } };
-    }
-
-    // 2. Segment bipolar cycles (positive concentric impulse -> negative eccentric braking -> return)
-    // Determine dominant first-impulse sign from first major excursion
-    let domSign = 1;
-    for (let i = 0; i < active.length; i += 1) {
-      if (Math.abs(active[i].aDom) >= gateEnter) {
-        domSign = active[i].aDom >= 0 ? 1 : -1;
+    for (let i = N - 1; i >= 0; i -= 1) {
+      if (rmsEnv[i] >= eThresh) {
+        activeEnd = i;
         break;
       }
     }
 
-    const reps = [];
-    let state = 'WAIT';
-    let repStart = 0;
-    let peakPos = 0;
-    let peakNeg = 0;
-    let exitCount = 0;
-
-    for (let i = 0; i < active.length; i += 1) {
-      const sa = active[i].aDom * domSign;
-      if (state === 'WAIT') {
-        if (sa > gateEnter) {
-          // Walk back slightly to nearest zero crossing for clean onset
-          repStart = i;
-          while (repStart > 0 && active[repStart].aDom * domSign > gateExit * 0.5) {
-            repStart -= 1;
-          }
-          state = 'POS';
-          peakPos = sa;
-          peakNeg = 0;
-          exitCount = 0;
-        }
-      } else if (state === 'POS') {
-        if (sa > peakPos) peakPos = sa;
-        if (sa < -gateEnter) {
-          state = 'NEG';
-          peakNeg = -sa;
-          exitCount = 0;
-        }
-      } else if (state === 'NEG') {
-        if (-sa > peakNeg) peakNeg = -sa;
-        if (Math.abs(sa) < gateExit) exitCount += 1;
-        else exitCount = 0;
-
-        const nextRepStart = sa > gateEnter;
-        const durSec = active[i].tSec - active[repStart].tSec;
-        if ((exitCount >= 3 || nextRepStart) && durSec >= 0.45) {
-          reps.push({
-            startIdx: firstActive + repStart,
-            endIdx: firstActive + i,
-            durSec,
-            peakPos,
-            peakNeg,
-            domSign,
-            slice: active.slice(repStart, i + 1),
-          });
-          if (nextRepStart) {
-            repStart = i;
-            while (repStart > 0 && active[repStart].aDom * domSign > gateExit * 0.5 && repStart > i - 4) {
-              repStart -= 1;
-            }
-            state = 'POS';
-            peakPos = sa;
-            peakNeg = 0;
-            exitCount = 0;
-          } else {
-            state = 'WAIT';
-          }
-        }
-      }
+    if (activeStart < 0 || activeEnd - activeStart < Math.round(0.6 * FS_TARGET)) {
+      return {
+        trimmedSamples: [],
+        reps: [],
+        periodSec: null,
+        pcaAxis,
+        trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 },
+      };
     }
 
-    // Close trailing NEG segment at end of active span if valid
-    if (state === 'NEG' && active.length - 1 > repStart) {
-      const durSec = active[active.length - 1].tSec - active[repStart].tSec;
-      if (durSec >= 0.45 && peakNeg >= gateEnter) {
-        reps.push({
-          startIdx: firstActive + repStart,
-          endIdx: lastActive,
-          durSec,
-          peakPos,
-          peakNeg,
-          domSign,
-          slice: active.slice(repStart),
+    // Snap outward up to 0.5s to local energy minima
+    const snapMax = Math.round(0.5 * FS_TARGET);
+    let bestStart = activeStart;
+    for (let i = activeStart; i >= Math.max(0, activeStart - snapMax); i -= 1) {
+      if (rmsEnv[i] <= rmsEnv[bestStart]) bestStart = i;
+      if (rmsEnv[i] < noiseRms * 1.2) { bestStart = i; break; }
+    }
+    let bestEnd = activeEnd;
+    for (let i = activeEnd; i <= Math.min(N - 1, activeEnd + snapMax); i += 1) {
+      if (rmsEnv[i] <= rmsEnv[bestEnd]) bestEnd = i;
+      if (rmsEnv[i] < noiseRms * 1.2) { bestEnd = i; break; }
+    }
+
+    const activeSig = sig.slice(bestStart, bestEnd + 1);
+    const activeN = activeSig.length;
+
+    // 3. RecoFit Normalized Autocorrelation Period Estimation
+    const acfPeriod = estimatePeriodAcf(activeSig, FS_TARGET);
+    const hintPeriod = opts.periodHintSec && opts.periodHintSec > 0.5 ? opts.periodHintSec : null;
+    const T0 = acfPeriod || hintPeriod;
+
+    // 4. Period-guided Peak Detection
+    const minDist = Math.max(
+      Math.round(0.65 * FS_TARGET),
+      T0 ? Math.round(0.55 * T0 * FS_TARGET) : Math.round(0.75 * FS_TARGET)
+    );
+    const p95 = percentile(activeSig, 95);
+    const p05 = percentile(activeSig, 5);
+    const minProm = Math.max(0.25, 0.28 * (p95 - p05));
+
+    const peaks = detectProminentPeaks(activeSig, minDist, minProm);
+    if (peaks.length === 0) {
+      return {
+        trimmedSamples: [],
+        reps: [],
+        periodSec: T0,
+        pcaAxis,
+        trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 },
+      };
+    }
+
+    // 5. Concentric-Onset Cycle Segmentation (captures fast concentric + slow eccentric uniformly)
+    const onsets = [];
+    const maxLookback = Math.round((T0 ? Math.min(0.45 * T0, 0.9) : 0.65) * FS_TARGET);
+    for (let k = 0; k < peaks.length; k += 1) {
+      const pk = peaks[k];
+      const onsetLevel = Math.max(0.15 * pk.val, 0.12);
+      const minBound = k > 0 ? Math.max(peaks[k - 1].idx + 4, pk.idx - maxLookback) : Math.max(0, pk.idx - maxLookback);
+
+      let onsetIdx = pk.idx;
+      let minVal = pk.val;
+      let minIdx = pk.idx;
+      for (let i = pk.idx - 1; i >= minBound; i -= 1) {
+        if (activeSig[i] < minVal) {
+          minVal = activeSig[i];
+          minIdx = i;
+        }
+        if (activeSig[i] <= onsetLevel) {
+          onsetIdx = i;
+          // Step back slightly until local slope flattens or reverses
+          while (onsetIdx > minBound && activeSig[onsetIdx - 1] < activeSig[onsetIdx] && activeSig[onsetIdx - 1] > -onsetLevel) {
+            onsetIdx -= 1;
+          }
+          break;
+        }
+        onsetIdx = minIdx;
+      }
+      onsets.push(onsetIdx);
+    }
+
+    const interOnsetDurs = [];
+    for (let k = 0; k + 1 < onsets.length; k += 1) {
+      interOnsetDurs.push((onsets[k + 1] - onsets[k]) / FS_TARGET);
+    }
+    const typicalDurSec = interOnsetDurs.length > 0 ? median(interOnsetDurs) : (T0 || 2.0);
+    const estPeriodSec = T0 || typicalDurSec;
+
+    const rawReps = [];
+    for (let k = 0; k < onsets.length; k += 1) {
+      const sIdx = onsets[k];
+      let eIdx;
+      if (k + 1 < onsets.length) {
+        eIdx = onsets[k + 1] - 1;
+      } else {
+        const expectedLen = Math.round(typicalDurSec * FS_TARGET);
+        eIdx = Math.min(activeN - 1, sIdx + expectedLen);
+      }
+
+      const durSec = (eIdx - sIdx) / FS_TARGET;
+      if (durSec < 0.45 || durSec > 12.0) continue;
+
+      const slice = [];
+      let peakPos = -Infinity;
+      let peakNeg = -Infinity;
+      for (let i = sIdx; i <= eIdx; i += 1) {
+        const gIdx = bestStart + i;
+        const v = activeSig[i];
+        if (v > peakPos) peakPos = v;
+        if (-v > peakNeg) peakNeg = -v;
+        slice.push({
+          tSec: tGrid[gIdx],
+          aDom: v,
+          jerk: jerk[gIdx],
         });
       }
+
+      rawReps.push({
+        startIdx: bestStart + sIdx,
+        endIdx: bestStart + eIdx,
+        durSec,
+        peakPos: Math.max(0.1, peakPos),
+        peakNeg: Math.max(0.1, peakNeg),
+        domSign: 1,
+        slice,
+      });
     }
 
-    if (reps.length === 0) {
-      return { trimmedSamples: [], reps: [], trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 } };
+    if (rawReps.length === 0) {
+      return {
+        trimmedSamples: [],
+        reps: [],
+        periodSec: estPeriodSec,
+        pcaAxis,
+        trimSummary: { totalSamples: samples.length, keptSamples: 0, droppedEdgeReps: 0 },
+      };
     }
 
-    // 3. Reject edge setup/put-down outlier reps
-    let cleanReps = reps;
+    // 6. Edge outlier rejection when >= 3 reps
+    let cleanReps = rawReps;
     let droppedEdgeReps = 0;
-    if (reps.length >= 3) {
-      const medPos = median(reps.map((r) => r.peakPos));
-      const medDur = median(reps.map((r) => r.durSec));
+    if (rawReps.length >= 3) {
+      const medPos = median(rawReps.map((r) => r.peakPos));
+      const medDur = median(rawReps.map((r) => r.durSec));
       const isOutlier = (r) => (
-        r.peakPos < medPos * 0.48
+        r.peakPos < medPos * 0.45
         || r.durSec < medDur * 0.42
         || r.durSec > medDur * 2.4
       );
@@ -543,6 +921,8 @@
     return {
       trimmedSamples,
       reps: cleanReps,
+      periodSec: Number(estPeriodSec.toFixed(2)),
+      pcaAxis,
       trimSummary: {
         totalSamples: samples.length,
         keptSamples: trimmedSamples.length,
@@ -557,45 +937,42 @@
     const domSign = rep.domSign || 1;
     const durSec = Math.max(0.2, pts[n - 1].tSec - pts[0].tSec);
 
-    // Integrate signed acceleration to get relative velocity proxy (zero-mean detrended)
     const aArr = pts.map((p) => p.aDom * domSign);
     const vArr = new Array(n).fill(0);
     for (let i = 1; i < n; i += 1) {
       const dt = clamp(pts[i].tSec - pts[i - 1].tSec, 0.004, 0.1);
       vArr[i] = vArr[i - 1] + 0.5 * (aArr[i] + aArr[i - 1]) * dt;
     }
-    // Linear baseline drift removal on vArr
     const vEnd = vArr[n - 1];
     for (let i = 0; i < n; i += 1) {
       vArr[i] -= (i / Math.max(1, n - 1)) * vEnd;
     }
 
-    const peakPos = Math.max(0.2, ...aArr);
-    const peakNeg = Math.max(0.2, ...aArr.map((v) => -v));
-    const scaleA = Math.max(peakPos, peakNeg);
-    const scaleV = Math.max(0.05, ...vArr.map((v) => Math.abs(v)));
-
-    const aNorm = aArr.map((v) => v / scaleA);
-    const vNorm = vArr.map((v) => v / scaleV);
-
-    // RMS normalized jerk (smoothness penalty)
+    const peakPos = Math.max(0.15, ...aArr);
+    const peakNeg = Math.max(0.1, ...aArr.map((v) => -v));
+    const rmsEnergy = Math.sqrt(mean(aArr.map((v) => v * v)));
     const rmsJerk = Math.sqrt(mean(pts.map((p) => (p.jerk || 0) * (p.jerk || 0))));
 
+    // Z-normalized channels (Rakthanmanon et al., KDD 2012) for invariant waveform DTW
+    const aZ = zNormalize(aArr);
+    const vZ = zNormalize(vArr);
+
     return {
-      channels: resampleMultiChannel([aNorm, vNorm], RESAMPLE_LEN),
+      channels: resampleMultiChannel([aZ, vZ], RESAMPLE_LEN),
       durSec,
       peakPos,
       peakNeg,
+      rmsEnergy,
       rmsJerk,
     };
   }
 
-  function buildMmcTemplate(reps) {
+  function buildMmcTemplate(reps, meta = {}) {
     if (!Array.isArray(reps) || reps.length === 0) return null;
     const feats = reps.map(extractMmcRepFeatures);
     const numCh = 2;
     const mu = Array.from({ length: numCh }, () => new Array(RESAMPLE_LEN).fill(0));
-    const sigma = Array.from({ length: numCh }, () => new Array(RESAMPLE_LEN).fill(0.24));
+    const sigma = Array.from({ length: numCh }, () => new Array(RESAMPLE_LEN).fill(0.45));
 
     for (let c = 0; c < numCh; c += 1) {
       for (let i = 0; i < RESAMPLE_LEN; i += 1) {
@@ -604,9 +981,9 @@
         mu[c][i] = Number(m.toFixed(4));
         if (vals.length >= 2) {
           const v = vals.reduce((acc, x) => acc + (x - m) * (x - m), 0) / (vals.length - 1);
-          sigma[c][i] = Number(clamp(Math.sqrt(v), 0.14, 0.65).toFixed(4));
+          sigma[c][i] = Number(clamp(Math.sqrt(v), 0.25, 1.25).toFixed(4));
         } else {
-          sigma[c][i] = 0.24;
+          sigma[c][i] = 0.45;
         }
       }
     }
@@ -615,11 +992,14 @@
       kind: 'mmc',
       repCount: feats.length,
       createdAt: new Date().toISOString(),
+      periodSec: meta.periodSec || Number(mean(feats.map((f) => f.durSec)).toFixed(2)),
+      pcaAxis: meta.pcaAxis || null,
       mu,
       sigma,
       meanDurSec: Number(mean(feats.map((f) => f.durSec)).toFixed(2)),
       meanPeakPos: Number(mean(feats.map((f) => f.peakPos)).toFixed(2)),
       meanPeakNeg: Number(mean(feats.map((f) => f.peakNeg)).toFixed(2)),
+      meanRmsEnergy: Number(mean(feats.map((f) => f.rmsEnergy)).toFixed(2)),
       meanRmsJerk: Number(mean(feats.map((f) => f.rmsJerk)).toFixed(2)),
     };
   }
@@ -628,18 +1008,16 @@
     if (!template || !template.mu) return null;
     const feat = extractMmcRepFeatures(rep);
 
-    // 1. Waveform & Velocity Profile Similarity (0..100)
     const dtwDist = bandedDtwDistance(feat.channels, template.mu, template.sigma, DTW_BAND);
-    const shapeScore = Math.round(clamp(100 * Math.exp(-0.55 * Math.max(0, dtwDist - 0.18)), 0, 100));
+    const shapeScore = Math.round(clamp(100 * Math.exp(-0.52 * Math.max(0, dtwDist - 0.18)), 0, 100));
 
-    // 2. Tempo Consistency (0..100)
     const durErr = Math.abs(feat.durSec - template.meanDurSec) / Math.max(0.4, template.meanDurSec);
     const tempoScore = Math.round(clamp(100 * Math.exp(-1.7 * durErr), 0, 100));
 
-    // 3. Force / Eccentric Control Consistency (0..100)
-    const posErr = Math.abs(feat.peakPos - template.meanPeakPos) / Math.max(0.5, template.meanPeakPos);
-    const negErr = Math.abs(feat.peakNeg - template.meanPeakNeg) / Math.max(0.5, template.meanPeakNeg);
-    const intensityScore = Math.round(clamp(100 * Math.exp(-1.1 * posErr - 1.1 * negErr), 0, 100));
+    const posErr = Math.abs(feat.peakPos - template.meanPeakPos) / Math.max(0.4, template.meanPeakPos);
+    const rmsRef = template.meanRmsEnergy || template.meanPeakPos * 0.4;
+    const rmsErr = Math.abs(feat.rmsEnergy - rmsRef) / Math.max(0.25, rmsRef);
+    const intensityScore = Math.round(clamp(100 * Math.exp(-1.2 * posErr - 1.0 * rmsErr), 0, 100));
 
     const total = Math.round(0.45 * shapeScore + 0.25 * tempoScore + 0.30 * intensityScore);
     return {
@@ -655,6 +1033,7 @@
 
   const api = {
     RESAMPLE_LEN,
+    FS_TARGET,
     trimAndSegmentBarPath,
     extractBarPathRepFeatures,
     buildBarPathTemplate,

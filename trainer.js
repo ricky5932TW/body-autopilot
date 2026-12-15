@@ -506,6 +506,8 @@
     demoMode: false,
     rawSamples: [],
     repScores: [],
+    scoredRepCount: 0,
+    lastDspEvalMs: 0,
     dsp: createInertialState(),
   };
 
@@ -561,6 +563,11 @@
         tplScoreEl.textContent = '—';
       }
     }
+    const repsEl = document.getElementById('mmc-kpi-reps');
+    if (repsEl) {
+      const displayReps = Math.max(mmcLive.dsp.repCount, mmcLive.scoredRepCount || 0);
+      repsEl.textContent = `${displayReps} 下`;
+    }
   }
 
   function renderMmcEventLog() {
@@ -612,6 +619,8 @@
     mmcLive.events = [];
     mmcLive.rawSamples = [];
     mmcLive.repScores = [];
+    mmcLive.scoredRepCount = 0;
+    mmcLive.lastDspEvalMs = 0;
     mmcLive.dsp = createInertialState();
     renderMmcEventLog();
     updateMmcHud('ok', '感測中', '追蹤主運動軸線性加速度（自適應門檻已啟用）', '0.00 m/s²');
@@ -719,12 +728,44 @@
     }
   }
 
-  function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs) {
+  function evaluateMmcTemplateLive(activeTemplate, includeTrailing = false) {
+    if (!activeTemplate || !window.SignalTemplate || mmcLive.rawSamples.length < 40) return;
+    const seg = window.SignalTemplate.trimAndSegmentMmc(mmcLive.rawSamples, mmcLive.dsp.sigmaNoise, {
+      periodHintSec: activeTemplate.periodSec,
+    });
+    const maxReady = includeTrailing ? seg.reps.length : Math.max(0, seg.reps.length - 1);
+    while (mmcLive.scoredRepCount < maxReady) {
+      const repIdx = mmcLive.scoredRepCount;
+      const score = window.SignalTemplate.scoreMmcRep(seg.reps[repIdx], activeTemplate);
+      mmcLive.scoredRepCount += 1;
+      if (score) {
+        mmcLive.repScores.push(score);
+        appendMmcEvent(
+          score.total >= 75 ? 'ok' : 'warn',
+          `第 ${mmcLive.scoredRepCount} 下評分 ${score.total} 分（波形 ${score.shapeScore} · 節奏 ${score.tempoScore} · 發力 ${score.intensityScore}）`
+        );
+        updateMmcHud(
+          score.total >= 75 ? 'ok' : 'warn',
+          `模板評分 ${score.total}`,
+          `波形 ${score.shapeScore} · 節奏 ${score.tempoScore} · 發力 ${score.intensityScore}`
+        );
+      }
+    }
+  }
+
+  function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs, totalVec = null) {
     const s = mmcLive.dsp;
     const tSec = nowMs / 1000;
     const events = stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec);
 
-    mmcLive.rawSamples.push({ tSec, aDom: s.aDom, jerk: s.jerk });
+    mmcLive.rawSamples.push({
+      tSec,
+      ax: totalVec ? totalVec.ax : ax,
+      ay: totalVec ? totalVec.ay : ay,
+      az: totalVec ? totalVec.az : az,
+      aDom: s.aDom,
+      jerk: s.jerk,
+    });
     if (mmcLive.rawSamples.length > 3600) mmcLive.rawSamples.shift();
 
     const metricEl = document.getElementById('mmc-kpi-metric');
@@ -732,36 +773,22 @@
       metricEl.textContent = `${s.aDom >= 0 ? '+' : ''}${s.aDom.toFixed(2)} m/s²`;
     }
     const repsEl = document.getElementById('mmc-kpi-reps');
-    if (repsEl) repsEl.textContent = `${s.repCount} 下`;
+    if (repsEl) {
+      repsEl.textContent = `${Math.max(s.repCount, mmcLive.scoredRepCount)} 下`;
+    }
     const subEl = document.getElementById('mmc-live-sub');
     if (subEl) {
       subEl.textContent = `動態範圍 ±${s.range.toFixed(1)} m/s² · 雜訊 ${s.sigmaNoise.toFixed(2)} · 門檻 ±${s.tEnter.toFixed(2)}`;
     }
 
     const activeTemplate = !mmcLive.demoMode ? loadTemplates().mmc : null;
+    if (activeTemplate && nowMs - mmcLive.lastDspEvalMs >= 350) {
+      mmcLive.lastDspEvalMs = nowMs;
+      evaluateMmcTemplateLive(activeTemplate, false);
+    }
 
     for (const ev of events) {
-      if (ev.type === 'REP_COMPLETE' && activeTemplate && window.SignalTemplate) {
-        const repSlice = mmcLive.rawSamples.filter((pt) => pt.tSec >= ev.startT - 0.08 && pt.tSec <= ev.endT);
-        if (repSlice.length >= 10) {
-          const score = window.SignalTemplate.scoreMmcRep(
-            { slice: repSlice, domSign: ev.domSign },
-            activeTemplate
-          );
-          if (score) {
-            mmcLive.repScores.push(score);
-            appendMmcEvent(
-              score.total >= 75 ? 'ok' : 'warn',
-              `第 ${ev.repCount} 下評分 ${score.total} 分（波形 ${score.shapeScore} · 節奏 ${score.tempoScore} · 發力 ${score.intensityScore}）`
-            );
-            updateMmcHud(
-              score.total >= 75 ? 'ok' : 'warn',
-              `模板評分 ${score.total}`,
-              `波形 ${score.shapeScore} · 節奏 ${score.tempoScore} · 發力 ${score.intensityScore}`
-            );
-          }
-        }
-      } else if (ev.type === 'ECCENTRIC_SHOCK') {
+      if (ev.type === 'ECCENTRIC_SHOCK') {
         triggerMmcInterrupt({
           level: 'warn',
           voiceText: '離心太快，控制下放',
@@ -832,6 +859,7 @@
 
     mmcLive.motionHandler = (ev) => {
       const lin = ev.acceleration;
+      const grav = ev.accelerationIncludingGravity;
       const hasLin = Boolean(
         lin
         && Number.isFinite(lin.x)
@@ -839,9 +867,19 @@
         && Number.isFinite(lin.z)
         && (Math.abs(lin.x) + Math.abs(lin.y) + Math.abs(lin.z) > 1e-4)
       );
-      const src = hasLin ? lin : ev.accelerationIncludingGravity;
+      const src = hasLin ? lin : grav;
       if (!src) return;
-      ingestAccelerationSample(src.x || 0, src.y || 0, src.z || 0, hasLin, performance.now());
+      const tot = (grav && Number.isFinite(grav.x) && Number.isFinite(grav.y) && Number.isFinite(grav.z))
+        ? grav
+        : src;
+      ingestAccelerationSample(
+        src.x || 0,
+        src.y || 0,
+        src.z || 0,
+        hasLin,
+        performance.now(),
+        { ax: tot.x || 0, ay: tot.y || 0, az: tot.z || 0 }
+      );
     };
     window.addEventListener('devicemotion', mmcLive.motionHandler);
   }
@@ -861,10 +899,12 @@
       const tSec = (nowMs - startMs) / 1000;
       if (tSec > durationSec) {
         stopMotionTracking();
+        const activeTemplate = !mmcLive.demoMode ? loadTemplates().mmc : null;
+        if (activeTemplate) evaluateMmcTemplateLive(activeTemplate, true);
         updateMmcHud(
           mmcLive.fatigueReached ? 'fatigue' : 'ok',
           '模擬完成',
-          `完成 ${mmcLive.dsp.repCount} 下 · 提示 ${mmcLive.alertsCount} 次`
+          `完成 ${Math.max(mmcLive.dsp.repCount, mmcLive.scoredRepCount)} 下 · 提示 ${mmcLive.alertsCount} 次`
         );
         return;
       }
@@ -1066,9 +1106,9 @@
   // ---------- Module 1: Free-Weight Bar Path Tracker + Decayed Mean Centerline + Accel Color + GIF Archive ----------
   const TRAIL_DECAY_MS = 4500;
   const CENTERLINE_TAU_SEC = 3.5;
-  const GIF_W = 288;
-  const GIF_H = 190;
-  const MAX_GIF_FRAMES = 72;
+  const GIF_W = 380;
+  const GIF_H = 250;
+  const MAX_GIF_FRAMES = 60;
 
   const tracker = {
     facingMode: 'environment',
@@ -1456,12 +1496,20 @@
         highlightPtIdx: f.ptIdx,
       });
 
-      // Top HUD overlay with measured indicators
-      compCtx.fillStyle = 'rgba(16, 21, 27, 0.76)';
-      compCtx.fillRect(0, 0, GIF_W, 34);
+      // Top HUD overlay with measured indicators + Date/Time stamp
+      const d = new Date();
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      compCtx.fillStyle = 'rgba(16, 21, 27, 0.80)';
+      compCtx.fillRect(0, 0, GIF_W, 36);
       compCtx.fillStyle = '#FFFFFF';
       compCtx.font = 'bold 11px sans-serif';
-      compCtx.fillText(exerciseName, 8, 13);
+      compCtx.textAlign = 'left';
+      compCtx.fillText(exerciseName, 8, 14);
+      compCtx.font = '10px sans-serif';
+      compCtx.textAlign = 'right';
+      compCtx.fillStyle = '#E5E7EB';
+      compCtx.fillText(dateStr, GIF_W - 8, 14);
+      compCtx.textAlign = 'left';
 
       const tplTxt = stats?.templateScore !== null && stats?.templateScore !== undefined
         ? ` · 模板 ${stats.templateScore}`
@@ -1471,7 +1519,7 @@
       compCtx.fillText(
         `穩定 ${stats?.stability ?? 100} · 偏移 ${stats?.maxDriftPx ?? 0}px · 峰值加速度 ${stats?.peakAccel ?? 0}${tplTxt}`,
         8,
-        27
+        29
       );
 
       const delayMs = i + 1 < tracker.capturedFrames.length
@@ -1768,6 +1816,8 @@
     document.getElementById('mmc-motion-start-btn').addEventListener('click', startMotionSensor);
     document.getElementById('mmc-motion-stop-btn').addEventListener('click', () => {
       stopMotionTracking();
+      const activeTemplate = !mmcLive.demoMode ? loadTemplates().mmc : null;
+      if (activeTemplate) evaluateMmcTemplateLive(activeTemplate, true);
       updateMmcHud('idle', '已停止', '慣性感測已停止');
     });
     document.getElementById('mmc-motion-sim-ok-btn').addEventListener('click', () => startMotionSimulation('controlled_fatigue'));
@@ -1798,7 +1848,10 @@
         return;
       }
 
-      const tpl = window.SignalTemplate.buildMmcTemplate(seg.reps);
+      const tpl = window.SignalTemplate.buildMmcTemplate(seg.reps, {
+        periodSec: seg.periodSec,
+        pcaAxis: seg.pcaAxis,
+      });
       const templates = loadTemplates();
       templates.mmc = tpl;
       saveTemplates(templates);
@@ -1806,8 +1859,9 @@
 
       const trimmedPct = Math.round((1 - seg.trimSummary.keptSamples / Math.max(1, seg.trimSummary.totalSamples)) * 100);
       const dropMsg = seg.trimSummary.droppedEdgeReps > 0 ? `（剔除 ${seg.trimSummary.droppedEdgeReps} 段邊界雜訊）` : '';
-      toast(`已裁減 ${trimmedPct}% 前後空白${dropMsg}，擷取 ${tpl.repCount} 下建立肌肉念動模板！`);
-      updateMmcHud('ok', '模板已就緒', `平均 ${tpl.meanDurSec}s/下 · 峰加速 +${tpl.meanPeakPos}/-${tpl.meanPeakNeg} m/s²`);
+      const periodNote = seg.periodSec ? ` · 週期 ${seg.periodSec}s` : '';
+      toast(`已裁減 ${trimmedPct}% 前後空白${dropMsg}，擷取 ${tpl.repCount} 下${periodNote}建立肌肉念動模板！`);
+      updateMmcHud('ok', '模板已就緒', `平均 ${tpl.meanDurSec}s/下 · 主軸峰值 ${tpl.meanPeakPos} m/s²`);
     });
 
     document.getElementById('mmc-demo-clear-btn').addEventListener('click', () => {
@@ -1832,7 +1886,7 @@
         mode: 'motion',
         createdAt: new Date().toISOString(),
         exercise: exerciseName,
-        reps: mmcLive.dsp.repCount,
+        reps: Math.max(mmcLive.dsp.repCount, mmcLive.scoredRepCount),
         alertsCount: mmcLive.alertsCount,
         fatigueReached: mmcLive.fatigueReached,
         templateScore: avgTplScore,

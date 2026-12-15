@@ -1,54 +1,272 @@
 (() => {
   'use strict';
 
-  // Fixed 256-color palette: 6x6x6 RGB cube (216 colors, indices 0..215) + 40-step grayscale ramp (216..255)
-  function buildPalette() {
-    const pal = new Uint8Array(256 * 3);
-    const levels = [0, 51, 102, 153, 204, 255];
-    let idx = 0;
-    for (let r = 0; r < 6; r += 1) {
-      for (let g = 0; g < 6; g += 1) {
-        for (let b = 0; b < 6; b += 1) {
-          pal[idx * 3] = levels[r];
-          pal[idx * 3 + 1] = levels[g];
-          pal[idx * 3 + 2] = levels[b];
-          idx += 1;
-        }
-      }
-    }
-    for (let i = 0; i < 40; i += 1) {
-      const v = Math.round((i / 39) * 255);
-      pal[idx * 3] = v;
-      pal[idx * 3 + 1] = v;
-      pal[idx * 3 + 2] = v;
-      idx += 1;
-    }
-    return pal;
+  // Reserved exact HUD & trajectory colors (indices 0..7)
+  const RESERVED_COLORS = [
+    [16, 21, 27],     // #10151B
+    [255, 255, 255],  // #FFFFFF
+    [209, 250, 229],  // #D1FAE5
+    [37, 99, 235],    // #2563EB
+    [14, 165, 233],   // #0EA5E9
+    [15, 122, 82],    // #0F7A52
+    [217, 119, 6],    // #D97706
+    [220, 38, 38],    // #DC2626
+  ];
+
+  function clampByte(v) {
+    return v < 0 ? 0 : v > 255 ? 255 : v | 0;
   }
 
-  const GLOBAL_PALETTE = buildPalette();
+  /**
+   * Build a 256-color adaptive palette using Heckbert Median-Cut (1982)
+   * on a 5-bit RGB histogram (32x32x32 bins) while preserving 8 HUD/path colors.
+   */
+  function buildMedianCutPalette(frames, width, height) {
+    const hist = new Uint32Array(32768);
+    const frameStride = frames.length > 12 ? 2 : 1;
+    const pixelCount = width * height;
 
-  // O(1) quantization with mild luminance-preserving grayscale snap for near-neutral pixels
-  function quantizeRgba(rgba, width, height) {
-    const n = width * height;
-    const out = new Uint8Array(n);
-    for (let i = 0, p = 0; i < n; i += 1, p += 4) {
-      const r = rgba[p];
-      const g = rgba[p + 1];
-      const b = rgba[p + 2];
-      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
-      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
-      if (maxC - minC <= 14) {
-        const lum = (r * 77 + g * 150 + b * 29) >> 8;
-        out[i] = 216 + Math.min(39, Math.round((lum / 255) * 39));
-      } else {
-        const ri = Math.round((r / 255) * 5);
-        const gi = Math.round((g / 255) * 5);
-        const bi = Math.round((b / 255) * 5);
-        out[i] = ri * 36 + gi * 6 + bi;
+    for (let f = 0; f < frames.length; f += 1) {
+      const rgba = frames[f].rgba;
+      for (let i = 0; i < pixelCount; i += frameStride) {
+        const p = i << 2;
+        const r5 = rgba[p] >> 3;
+        const g5 = rgba[p + 1] >> 3;
+        const b5 = rgba[p + 2] >> 3;
+        hist[(r5 << 10) | (g5 << 5) | b5] += 1;
       }
     }
-    return out;
+
+    const bins = [];
+    for (let idx = 0; idx < 32768; idx += 1) {
+      const count = hist[idx];
+      if (count > 0) {
+        bins.push({
+          r: (idx >> 10) & 31,
+          g: (idx >> 5) & 31,
+          b: idx & 31,
+          count,
+        });
+      }
+    }
+
+    function makeBox(list) {
+      let rMin = 31; let rMax = 0;
+      let gMin = 31; let gMax = 0;
+      let bMin = 31; let bMax = 0;
+      let total = 0;
+      for (let i = 0; i < list.length; i += 1) {
+        const c = list[i];
+        if (c.r < rMin) rMin = c.r;
+        if (c.r > rMax) rMax = c.r;
+        if (c.g < gMin) gMin = c.g;
+        if (c.g > gMax) gMax = c.g;
+        if (c.b < bMin) bMin = c.b;
+        if (c.b > bMax) bMax = c.b;
+        total += c.count;
+      }
+      const rSpan = rMax - rMin;
+      const gSpan = gMax - gMin;
+      const bSpan = bMax - bMin;
+      const maxSpan = Math.max(rSpan, gSpan, bSpan);
+      return { list, rSpan, gSpan, bSpan, maxSpan, total };
+    }
+
+    const maxAdaptive = 256 - RESERVED_COLORS.length;
+    const boxes = bins.length > 0 ? [makeBox(bins)] : [];
+
+    while (boxes.length < maxAdaptive) {
+      let bestIdx = -1;
+      let bestScore = 0;
+      for (let i = 0; i < boxes.length; i += 1) {
+        const box = boxes[i];
+        if (box.list.length > 1 && box.maxSpan > 0) {
+          const score = box.maxSpan * Math.sqrt(box.total);
+          if (score > bestScore) {
+            bestScore = score;
+            bestIdx = i;
+          }
+        }
+      }
+      if (bestIdx === -1) break;
+
+      const target = boxes.splice(bestIdx, 1)[0];
+      const ch = target.rSpan >= target.gSpan && target.rSpan >= target.bSpan
+        ? 'r'
+        : target.gSpan >= target.bSpan
+          ? 'g'
+          : 'b';
+      target.list.sort((a, b) => a[ch] - b[ch]);
+
+      let half = target.total * 0.5;
+      let acc = 0;
+      let split = 1;
+      for (let i = 0; i < target.list.length - 1; i += 1) {
+        acc += target.list[i].count;
+        if (acc >= half) {
+          split = i + 1;
+          break;
+        }
+      }
+
+      const left = target.list.slice(0, split);
+      const right = target.list.slice(split);
+      if (left.length > 0) boxes.push(makeBox(left));
+      if (right.length > 0) boxes.push(makeBox(right));
+    }
+
+    const palette = new Uint8Array(256 * 3);
+    let colorCount = 0;
+
+    for (let i = 0; i < RESERVED_COLORS.length; i += 1) {
+      palette[colorCount * 3] = RESERVED_COLORS[i][0];
+      palette[colorCount * 3 + 1] = RESERVED_COLORS[i][1];
+      palette[colorCount * 3 + 2] = RESERVED_COLORS[i][2];
+      colorCount += 1;
+    }
+
+    for (let i = 0; i < boxes.length && colorCount < 256; i += 1) {
+      const list = boxes[i].list;
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let total = 0;
+      for (let j = 0; j < list.length; j += 1) {
+        const c = list[j];
+        sumR += ((c.r << 3) | (c.r >> 2)) * c.count;
+        sumG += ((c.g << 3) | (c.g >> 2)) * c.count;
+        sumB += ((c.b << 3) | (c.b >> 2)) * c.count;
+        total += c.count;
+      }
+      if (total > 0) {
+        palette[colorCount * 3] = Math.round(sumR / total);
+        palette[colorCount * 3 + 1] = Math.round(sumG / total);
+        palette[colorCount * 3 + 2] = Math.round(sumB / total);
+        colorCount += 1;
+      }
+    }
+
+    // Fill any unused trailing slots with neutral grayscale
+    while (colorCount < 256) {
+      const v = Math.round(((colorCount - RESERVED_COLORS.length) / Math.max(1, maxAdaptive - 1)) * 255);
+      palette[colorCount * 3] = v;
+      palette[colorCount * 3 + 1] = v;
+      palette[colorCount * 3 + 2] = v;
+      colorCount += 1;
+    }
+
+    return palette;
+  }
+
+  function createPaletteMapper(palette) {
+    const lut = new Int16Array(32768);
+    lut.fill(-1);
+
+    function nearestIndex5(r5, g5, b5) {
+      const key = (r5 << 10) | (g5 << 5) | b5;
+      const cached = lut[key];
+      if (cached !== -1) return cached;
+
+      const r = (r5 << 3) | (r5 >> 2);
+      const g = (g5 << 3) | (g5 >> 2);
+      const b = (b5 << 3) | (b5 >> 2);
+
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < 256; i += 1) {
+        const dr = r - palette[i * 3];
+        const dg = g - palette[i * 3 + 1];
+        const db = b - palette[i * 3 + 2];
+        // Perceptual luma-weighted distance
+        const d = dr * dr * 2 + dg * dg * 4 + db * db * 1;
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+          if (d === 0) break;
+        }
+      }
+      lut[key] = bestIdx;
+      return bestIdx;
+    }
+
+    function quantizeFrame(rgba, width, height, dither = true) {
+      const n = width * height;
+      const out = new Uint8Array(n);
+
+      if (!dither) {
+        for (let i = 0, p = 0; i < n; i += 1, p += 4) {
+          out[i] = nearestIndex5(rgba[p] >> 3, rgba[p + 1] >> 3, rgba[p + 2] >> 3);
+        }
+        return out;
+      }
+
+      // 2-row Floyd-Steinberg error buffers (current row + next row, 3 channels each)
+      let errCurr = new Float32Array((width + 2) * 3);
+      let errNext = new Float32Array((width + 2) * 3);
+
+      for (let y = 0; y < height; y += 1) {
+        errNext.fill(0);
+        const rowOffset = y * width;
+        for (let x = 0; x < width; x += 1) {
+          const i = rowOffset + x;
+          const p = i << 2;
+          const eb = (x + 1) * 3;
+
+          const origR = rgba[p];
+          const origG = rgba[p + 1];
+          const origB = rgba[p + 2];
+
+          const r = clampByte(origR + errCurr[eb]);
+          const g = clampByte(origG + errCurr[eb + 1]);
+          const b = clampByte(origB + errCurr[eb + 2]);
+
+          const idx = nearestIndex5(r >> 3, g >> 3, b >> 3);
+          out[i] = idx;
+
+          const pr = palette[idx * 3];
+          const pg = palette[idx * 3 + 1];
+          const pb = palette[idx * 3 + 2];
+
+          // Skip error diffusion on exact/near-exact HUD & line pixels so text stays crisp
+          if (Math.abs(origR - pr) <= 12 && Math.abs(origG - pg) <= 12 && Math.abs(origB - pb) <= 12) {
+            continue;
+          }
+
+          const er = r - pr;
+          const eg = g - pg;
+          const ebDiff = b - pb;
+
+          // Right (7/16)
+          const rOff = (x + 2) * 3;
+          errCurr[rOff] += er * 0.4375;
+          errCurr[rOff + 1] += eg * 0.4375;
+          errCurr[rOff + 2] += ebDiff * 0.4375;
+
+          // Bottom-left (3/16)
+          const blOff = x * 3;
+          errNext[blOff] += er * 0.1875;
+          errNext[blOff + 1] += eg * 0.1875;
+          errNext[blOff + 2] += ebDiff * 0.1875;
+
+          // Bottom (5/16)
+          errNext[eb] += er * 0.3125;
+          errNext[eb + 1] += eg * 0.3125;
+          errNext[eb + 2] += ebDiff * 0.3125;
+
+          // Bottom-right (1/16)
+          errNext[rOff] += er * 0.0625;
+          errNext[rOff + 1] += eg * 0.0625;
+          errNext[rOff + 2] += ebDiff * 0.0625;
+        }
+        const tmp = errCurr;
+        errCurr = errNext;
+        errNext = tmp;
+      }
+
+      return out;
+    }
+
+    return { quantizeFrame };
   }
 
   function lzwEncode(indices, minCodeSize) {
@@ -56,7 +274,6 @@
     const eoiCode = clearCode + 1;
     const MAX_CODE = 4096;
 
-    // Flat hash-free trie using Int32Array: nextCode slots x 256? Too large; use Open-Addressing hash table (size 8192)
     const TABLE_SIZE = 8192;
     const keys = new Int32Array(TABLE_SIZE);
     const vals = new Int16Array(TABLE_SIZE);
@@ -67,7 +284,7 @@
     let maxCodeForSize = 1 << codeSize;
 
     const subBlocks = [];
-    let curBlock = new Uint8Array(256);
+    const curBlock = new Uint8Array(256);
     let blockPos = 0;
     let bitBuf = 0;
     let bitCnt = 0;
@@ -153,7 +370,7 @@
       subBlocks.push(blockPos);
       for (let i = 0; i < blockPos; i += 1) subBlocks.push(curBlock[i]);
     }
-    subBlocks.push(0); // Block terminator
+    subBlocks.push(0);
     return new Uint8Array(subBlocks);
   }
 
@@ -162,19 +379,18 @@
   }
 
   /**
-   * Encode frames into a GIF89a Uint8Array.
-   * @param {Array<{ rgba: Uint8ClampedArray|Uint8Array, delayMs?: number }>} frames
-   * @param {number} width
-   * @param {number} height
-   * @param {{ loop?: number, defaultDelayMs?: number }} [opts]
-   * @returns {Uint8Array}
+   * Encode frames into a GIF89a Uint8Array using Median-Cut + Floyd-Steinberg dithering.
    */
   function encodeGif(frames, width, height, opts = {}) {
     if (!Array.isArray(frames) || frames.length === 0) {
       throw new Error('encodeGif requires at least one frame');
     }
-    const loopCount = opts.loop ?? 0; // 0 = infinite
+    const loopCount = opts.loop ?? 0;
     const defaultDelayMs = opts.defaultDelayMs ?? 120;
+    const dither = opts.dither !== false;
+
+    const palette = buildMedianCutPalette(frames, width, height);
+    const mapper = createPaletteMapper(palette);
     const out = [];
 
     // Header: GIF89a
@@ -183,12 +399,11 @@
     // Logical Screen Descriptor
     pushUint16LE(out, width);
     pushUint16LE(out, height);
-    // GCT flag (1), color res (7 -> 8-bit), sort (0), size of GCT (7 -> 2^(7+1) = 256)
     out.push(0xf7, 0x00, 0x00);
 
     // Global Color Table (256 * 3 bytes)
-    for (let i = 0; i < GLOBAL_PALETTE.length; i += 1) {
-      out.push(GLOBAL_PALETTE[i]);
+    for (let i = 0; i < palette.length; i += 1) {
+      out.push(palette[i]);
     }
 
     // Netscape 2.0 Application Extension for looping
@@ -207,7 +422,7 @@
       const delayCs = Math.max(2, Math.round((frame.delayMs ?? defaultDelayMs) / 10));
 
       // Graphic Control Extension
-      out.push(0x21, 0xf9, 0x04, 0x04); // disposal = 1 (do not dispose)
+      out.push(0x21, 0xf9, 0x04, 0x04);
       pushUint16LE(out, delayCs);
       out.push(0x00, 0x00);
 
@@ -217,18 +432,17 @@
       pushUint16LE(out, 0);
       pushUint16LE(out, width);
       pushUint16LE(out, height);
-      out.push(0x00); // No local color table, non-interlaced
+      out.push(0x00);
 
       // Image Data
       out.push(minCodeSize);
-      const indices = quantizeRgba(frame.rgba, width, height);
+      const indices = mapper.quantizeFrame(frame.rgba, width, height, dither);
       const lzw = lzwEncode(indices, minCodeSize);
       for (let i = 0; i < lzw.length; i += 1) {
         out.push(lzw[i]);
       }
     }
 
-    // GIF Trailer
     out.push(0x3b);
     return new Uint8Array(out);
   }
