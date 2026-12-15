@@ -2,76 +2,18 @@
   'use strict';
 
   const TRAIN_STORAGE_KEY = 'body_autopilot_train_v1';
+  const TEMPLATE_STORAGE_KEY = 'body_autopilot_templates_v1';
+  const MEDIA_DB_NAME = 'body_autopilot_media_v1';
+  const MEDIA_STORE_NAME = 'gifs';
 
-  const EXERCISE_PRESETS = {
-    db_bench: {
-      name: '啞鈴臥推',
-      tempo: [3, 1, 1, 0],
-      targetMuscle: '胸大肌',
-      turnaroundVoice: '夾胸推',
-      fatigueVoice: '力竭區，穩住發力',
-      phaseCues: {
-        eccentric: '下放控制，感受胸肌拉長張力',
-        bottom: '底部穩定停頓，不要借力彈起',
-        concentric: '吐氣夾胸推起，手肘微收',
-        top: '頂峰保持張力，勿完全鎖死關節',
-      },
-    },
-    barbell_squat: {
-      name: '槓鈴深蹲',
-      tempo: [3, 1, 1, 0],
-      targetMuscle: '股四頭肌／臀大肌',
-      turnaroundVoice: '臀腿同推',
-      fatigueVoice: '力竭區，撐住核心',
-      phaseCues: {
-        eccentric: '吸氣撐住腹壓，穩定下蹲',
-        bottom: '髖低於膝停穩，膝蓋對齊腳尖',
-        concentric: '臀腿同時發力向上推',
-        top: '站穩換氣，準備下一反覆',
-      },
-    },
-    rdl: {
-      name: '羅馬尼亞硬舉 RDL',
-      tempo: [3, 1, 1, 1],
-      targetMuscle: '膕繩肌（腿後側）／臀大肌',
-      turnaroundVoice: '夾臀站起',
-      fatigueVoice: '力竭區，脊椎鎖緊',
-      phaseCues: {
-        eccentric: '臀部後推，感受腿後側拉緊',
-        bottom: '脊椎中立停 1 秒，不圓背',
-        concentric: '臀部往前推夾緊站起',
-        top: '頂峰夾臀鎖定 1 秒',
-      },
-    },
-    db_row: {
-      name: '單臂啞鈴划船',
-      tempo: [2, 0, 1, 2],
-      targetMuscle: '背闊肌',
-      turnaroundVoice: '夾背一秒',
-      fatigueVoice: '力竭區，肘帶向腰',
-      phaseCues: {
-        eccentric: '肩胛慢慢向前下放伸展背闊',
-        bottom: '底部不完全鬆掉',
-        concentric: '手肘往腰際口袋帶起',
-        top: '背肌頂峰擠壓 2 秒',
-      },
-    },
-    lat_raise: {
-      name: '啞鈴側平舉',
-      tempo: [3, 0, 1, 1],
-      targetMuscle: '中束三角肌',
-      turnaroundVoice: '頂停一秒',
-      fatigueVoice: '力竭區，推向兩側',
-      phaseCues: {
-        eccentric: '慢放抗衡重力，勿直接甩落',
-        bottom: '保留微幅張力不完全垂到底',
-        concentric: '手肘領先往兩側推開',
-        top: '與肩同高停頓 1 秒',
-      },
-    },
+  const GENERIC_PHASE_CUES = {
+    eccentric: '離心控制下放，維持張力',
+    bottom: '底部穩定停頓，不要借力彈起',
+    concentric: '吐氣穩定發力推起',
+    top: '頂峰維持控制與張力',
   };
 
-  // ---------- Storage & Audio Helpers ----------
+  // ---------- Storage, IndexedDB & Audio Helpers ----------
   function loadTrainSets() {
     try {
       const raw = localStorage.getItem(TRAIN_STORAGE_KEY);
@@ -91,6 +33,75 @@
     } catch {
       // Ignore quota errors
     }
+  }
+
+  function loadTemplates() {
+    try {
+      const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return {
+        barpath: parsed?.barpath || null,
+        mmc: parsed?.mmc || null,
+      };
+    } catch {
+      return { barpath: null, mmc: null };
+    }
+  }
+
+  function saveTemplates(templates) {
+    try {
+      localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(templates));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  function openMediaDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB not supported'));
+        return;
+      }
+      const req = indexedDB.open(MEDIA_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+          db.createObjectStore(MEDIA_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+    });
+  }
+
+  async function saveGifBlob(id, blob) {
+    const db = await openMediaDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, 'readwrite');
+      tx.objectStore(MEDIA_STORE_NAME).put(blob, id);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  }
+
+  async function loadGifBlob(id) {
+    const db = await openMediaDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, 'readonly');
+      const req = tx.objectStore(MEDIA_STORE_NAME).get(id);
+      req.onsuccess = () => { db.close(); resolve(req.result || null); };
+      req.onerror = () => { db.close(); reject(req.error); };
+    });
+  }
+
+  async function deleteGifBlob(id) {
+    const db = await openMediaDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(MEDIA_STORE_NAME, 'readwrite');
+      tx.objectStore(MEDIA_STORE_NAME).delete(id);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
   }
 
   let audioCtx = null;
@@ -141,9 +152,26 @@
     }
   }
 
-  function getSelectedPreset() {
-    const key = document.getElementById('train-exercise')?.value || 'db_bench';
-    return EXERCISE_PRESETS[key] || EXERCISE_PRESETS.db_bench;
+  function getExerciseName() {
+    const raw = document.getElementById('train-exercise')?.value || '';
+    const trimmed = raw.trim();
+    return trimmed || '未命名動作';
+  }
+
+  function refreshExerciseDatalist() {
+    const dl = document.getElementById('train-exercise-history');
+    if (!dl) return;
+    const sets = loadTrainSets();
+    const names = new Set();
+    for (const s of sets) {
+      if (s?.exercise && s.exercise !== '未命名動作') names.add(s.exercise);
+    }
+    dl.innerHTML = '';
+    for (const name of names) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      dl.appendChild(opt);
+    }
   }
 
   function clamp(v, min, max) {
@@ -174,18 +202,13 @@
 
   function createInertialState() {
     return {
-      // Timing & Gravity HPF
       tPrev: null,
       g: [0, 0, 0],
       gInit: false,
-
-      // Dominant Axis (Oja's Rule) & Filtered Signal
       u: [0, 1, 0],
       aDom: 0,
       aDomPrev: 0,
       jerk: 0,
-
-      // Adaptive Noise Floor & Hysteresis/Shock Thresholds
       muNoise: 0,
       madNoise: 0.08,
       sigmaNoise: 0.10,
@@ -196,9 +219,7 @@
       tExit: 0.22,
       tShockA: 2.33,
       tShockJ: 19.8,
-
-      // Rep & Fatigue State Machine
-      phase: 'IDLE', // 'IDLE' | 'CONCENTRIC' | 'ECCENTRIC'
+      phase: 'IDLE',
       repSign: null,
       pendingSign: 1,
       repCount: 0,
@@ -215,11 +236,9 @@
       fatigueRatio: 0,
       lastAlertT: -Infinity,
       lastTurnaroundT: -Infinity,
-
-      // Canvas Auto-Range & Buffer
       smoothMaxAbs: 1.0,
       range: 1.25,
-      buf: [], // { aDom, shock }
+      buf: [],
     };
   }
 
@@ -249,7 +268,6 @@
       }
     }
 
-    // 2. Oja's Rule Dominant Axis Projection
     const mag = Math.hypot(ax, ay, az);
     const y = ax * s.u[0] + ay * s.u[1] + az * s.u[2];
     if (mag > 3 * s.sigmaNoise) {
@@ -265,7 +283,6 @@
       }
     }
 
-    // 7 Hz LPF on dominant linear acceleration + 0.04s LPF on jerk
     const tauLp = 1 / (2 * Math.PI * 7);
     const alphaLp = dt / (tauLp + dt);
     s.aDomPrev = s.aDom;
@@ -275,7 +292,6 @@
     const rawJerk = (s.aDom - s.aDomPrev) / dt;
     s.jerk = (1 - alphaJ) * s.jerk + alphaJ * rawJerk;
 
-    // 3. Adaptive Noise Floor & Thresholds
     if (s.phase === 'IDLE' && Math.abs(s.aDom) < Math.max(0.6, 4 * s.sigmaNoise)) {
       const alphaN = dt / (2.0 + dt);
       s.muNoise = (1 - alphaN) * s.muNoise + alphaN * s.aDom;
@@ -288,15 +304,24 @@
     s.tShockA = Math.max(6.0 * s.sigmaNoise, 1.55 * s.eRef);
     s.tShockJ = Math.max(18.0, 1.65 * s.jRef);
 
-    // 4. Rep & Alert State Machine
     const events = [];
     const activeSign = s.repSign !== null ? s.repSign : (s.aDom >= 0 ? 1 : -1);
     const signedA = s.aDom * (s.phase === 'IDLE' ? activeSign : s.pendingSign);
 
     const completeRep = (reenterConcentric) => {
+      const completedStartT = s.repStartT;
+      const completedSign = s.pendingSign;
       if (s.repSign === null) s.repSign = s.pendingSign;
       s.repCount += 1;
       s.repPeaks.push(s.peakPos);
+
+      events.push({
+        type: 'REP_COMPLETE',
+        repCount: s.repCount,
+        startT: completedStartT,
+        endT: nowSec,
+        domSign: completedSign,
+      });
 
       if (s.repCount === 1) {
         s.aRef = Math.max(0.8, s.peakPos);
@@ -403,7 +428,6 @@
       }
     }
 
-    // 5. Auto Dynamic Range Envelope & Buffer
     s.buf.push({ aDom: s.aDom, shock: s.shockFlagged });
     if (s.buf.length > MOTION_BUF_MAX) s.buf.shift();
 
@@ -422,7 +446,6 @@
   }
 
   function generateSimulatedAccelSample(scenario, tSec, repIdxRef) {
-    // Ground-truth phone orientation (arbitrary tilt)
     const ux = 0.25;
     const uy = 0.88;
     const uz = 0.40;
@@ -445,7 +468,6 @@
         sVal = 1.2 - 2.3 * aPlus * Math.exp(-0.5 * z * z);
       }
     } else {
-      // controlled_fatigue: smooth progressive slowdown across reps
       let elapsed = tSec;
       let k = 0;
       let period = 1.8;
@@ -460,7 +482,6 @@
       sVal = aPeak * Math.sin(2 * Math.PI * phi) * Math.sin(Math.PI * phi);
     }
 
-    // Small Gaussian-like sensor noise
     const n1 = (Math.random() + Math.random() - 1) * 0.08;
     const n2 = (Math.random() + Math.random() - 1) * 0.08;
     const n3 = (Math.random() + Math.random() - 1) * 0.08;
@@ -482,8 +503,42 @@
     motionListening: false,
     motionHandler: null,
     motionSimTimer: null,
+    demoMode: false,
+    rawSamples: [],
+    repScores: [],
     dsp: createInertialState(),
   };
+
+  function updateTemplateStatusUi() {
+    const templates = loadTemplates();
+    const pathStatus = document.getElementById('path-template-status');
+    const pathClear = document.getElementById('path-demo-clear-btn');
+    if (pathStatus && pathClear) {
+      if (tracker.demoMode) {
+        pathStatus.textContent = '示範組錄製中…';
+      } else if (templates.barpath) {
+        const t = templates.barpath;
+        pathStatus.textContent = `已建立 (${t.repCount} 下 · ${t.meanDurSec}s/下)`;
+      } else {
+        pathStatus.textContent = '尚未建立模板';
+      }
+      pathClear.hidden = !templates.barpath;
+    }
+
+    const mmcStatus = document.getElementById('mmc-template-status');
+    const mmcClear = document.getElementById('mmc-demo-clear-btn');
+    if (mmcStatus && mmcClear) {
+      if (mmcLive.demoMode) {
+        mmcStatus.textContent = '示範組感測中…';
+      } else if (templates.mmc) {
+        const t = templates.mmc;
+        mmcStatus.textContent = `已建立 (${t.repCount} 下 · ${t.meanDurSec}s/下)`;
+      } else {
+        mmcStatus.textContent = '尚未建立模板';
+      }
+      mmcClear.hidden = !templates.mmc;
+    }
+  }
 
   function updateMmcHud(stateName, badgeText, cueText, metricText) {
     const banner = document.getElementById('mmc-live-banner');
@@ -495,6 +550,16 @@
     document.getElementById('mmc-kpi-alerts').textContent = `${mmcLive.alertsCount} 次`;
     if (metricText !== undefined) {
       document.getElementById('mmc-kpi-metric').textContent = metricText;
+    }
+    const tplScoreEl = document.getElementById('mmc-kpi-template-score');
+    if (tplScoreEl) {
+      if (mmcLive.repScores.length > 0) {
+        const latest = mmcLive.repScores[mmcLive.repScores.length - 1];
+        const avg = Math.round(mmcLive.repScores.reduce((a, b) => a + b.total, 0) / mmcLive.repScores.length);
+        tplScoreEl.textContent = `${latest.total} (均 ${avg})`;
+      } else {
+        tplScoreEl.textContent = '—';
+      }
     }
   }
 
@@ -545,6 +610,8 @@
     mmcLive.fatigueReached = false;
     mmcLive.lastInterruptMs = 0;
     mmcLive.events = [];
+    mmcLive.rawSamples = [];
+    mmcLive.repScores = [];
     mmcLive.dsp = createInertialState();
     renderMmcEventLog();
     updateMmcHud('ok', '感測中', '追蹤主運動軸線性加速度（自適應門檻已啟用）', '0.00 m/s²');
@@ -565,13 +632,11 @@
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
-    // Exit band
     const yExitTop = yAt(s.tExit);
     const yExitBot = yAt(-s.tExit);
     ctx.fillStyle = '#E6F6EF';
     ctx.fillRect(0, yExitTop, width, Math.max(1, yExitBot - yExitTop));
 
-    // Zero baseline
     const yZero = yAt(0);
     ctx.strokeStyle = '#D5DCE4';
     ctx.lineWidth = 1;
@@ -580,7 +645,6 @@
     ctx.lineTo(width, yZero);
     ctx.stroke();
 
-    // +-tEnter dashed amber lines
     ctx.save();
     ctx.strokeStyle = '#D97706';
     ctx.lineWidth = 1;
@@ -595,7 +659,6 @@
       }
     });
 
-    // +-tExit dotted gray lines
     ctx.strokeStyle = '#94A3B8';
     ctx.setLineDash([2, 4]);
     [s.tExit, -s.tExit].forEach((thr) => {
@@ -608,7 +671,6 @@
       }
     });
 
-    // Adaptive eccentric shock threshold line
     const shockSign = -(s.repSign ?? 1);
     const shockVal = shockSign * s.tShockA;
     if (Math.abs(shockVal) <= R) {
@@ -622,7 +684,6 @@
     }
     ctx.restore();
 
-    // Dynamic Y-axis labels (+R, 0, -R)
     ctx.fillStyle = '#515C6B';
     ctx.font = '10px sans-serif';
     ctx.textAlign = 'left';
@@ -630,7 +691,6 @@
     ctx.fillText('0', 6, yZero - 3);
     ctx.fillText(`-${R.toFixed(1)} m/s²`, 6, height - 6);
 
-    // Top-right adaptive threshold readout
     ctx.textAlign = 'right';
     ctx.fillStyle = '#515C6B';
     ctx.fillText(`進入 ±${s.tEnter.toFixed(2)} · 衝擊 ${s.tShockA.toFixed(1)} m/s²`, width - 8, pad + 8);
@@ -660,9 +720,12 @@
   }
 
   function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs) {
-    const preset = getSelectedPreset();
     const s = mmcLive.dsp;
-    const events = stepInertialSample(s, ax, ay, az, hasLinearAcc, nowMs / 1000);
+    const tSec = nowMs / 1000;
+    const events = stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec);
+
+    mmcLive.rawSamples.push({ tSec, aDom: s.aDom, jerk: s.jerk });
+    if (mmcLive.rawSamples.length > 3600) mmcLive.rawSamples.shift();
 
     const metricEl = document.getElementById('mmc-kpi-metric');
     if (metricEl) {
@@ -675,8 +738,30 @@
       subEl.textContent = `動態範圍 ±${s.range.toFixed(1)} m/s² · 雜訊 ${s.sigmaNoise.toFixed(2)} · 門檻 ±${s.tEnter.toFixed(2)}`;
     }
 
+    const activeTemplate = !mmcLive.demoMode ? loadTemplates().mmc : null;
+
     for (const ev of events) {
-      if (ev.type === 'ECCENTRIC_SHOCK') {
+      if (ev.type === 'REP_COMPLETE' && activeTemplate && window.SignalTemplate) {
+        const repSlice = mmcLive.rawSamples.filter((pt) => pt.tSec >= ev.startT - 0.08 && pt.tSec <= ev.endT);
+        if (repSlice.length >= 10) {
+          const score = window.SignalTemplate.scoreMmcRep(
+            { slice: repSlice, domSign: ev.domSign },
+            activeTemplate
+          );
+          if (score) {
+            mmcLive.repScores.push(score);
+            appendMmcEvent(
+              score.total >= 75 ? 'ok' : 'warn',
+              `第 ${ev.repCount} 下評分 ${score.total} 分（波形 ${score.shapeScore} · 節奏 ${score.tempoScore} · 發力 ${score.intensityScore}）`
+            );
+            updateMmcHud(
+              score.total >= 75 ? 'ok' : 'warn',
+              `模板評分 ${score.total}`,
+              `波形 ${score.shapeScore} · 節奏 ${score.tempoScore} · 發力 ${score.intensityScore}`
+            );
+          }
+        }
+      } else if (ev.type === 'ECCENTRIC_SHOCK') {
         triggerMmcInterrupt({
           level: 'warn',
           voiceText: '離心太快，控制下放',
@@ -689,15 +774,15 @@
           mmcLive.fatigueReached = true;
           triggerMmcInterrupt({
             level: 'fatigue',
-            voiceText: preset.fatigueVoice,
+            voiceText: '力竭區，穩住節奏',
             logText: `第 ${ev.repCount} 下峰值加速度下降 ${Math.round(ev.fatigueRatio * 100)}%（進入力竭區）`,
             freq: 440,
           });
         }
       } else if (ev.type === 'TURNAROUND') {
         if (mmcLive.sonifyEnabled) playTone(523, 0.1, 'sine', 0.11);
-        if (mmcLive.voiceEnabled) speakZh(preset.turnaroundVoice);
-        updateMmcHud('ok', '發力中', `${preset.turnaroundVoice}`);
+        if (mmcLive.voiceEnabled) speakZh('發力');
+        updateMmcHud('ok', '發力中', '穩住發力軌跡');
       }
     }
 
@@ -819,14 +904,13 @@
     const con = Math.max(1, Number(document.getElementById('tempo-con').value) || 1);
     const top = Math.max(0, Number(document.getElementById('tempo-top').value) || 0);
     const reps = Math.max(1, Number(document.getElementById('tempo-target-reps').value) || 10);
-    const preset = getSelectedPreset();
 
     const list = [
-      { key: 'eccentric', label: '離心下放', voice: '下放', dur: ecc, cue: preset.phaseCues.eccentric, freq: 392 },
+      { key: 'eccentric', label: '離心下放', voice: '下放', dur: ecc, cue: GENERIC_PHASE_CUES.eccentric, freq: 392 },
     ];
-    if (bot > 0) list.push({ key: 'bottom', label: '底部停頓', voice: '停住', dur: bot, cue: preset.phaseCues.bottom, freq: 330 });
-    list.push({ key: 'concentric', label: '向心發力', voice: '推起', dur: con, cue: preset.phaseCues.concentric, freq: 587 });
-    if (top > 0) list.push({ key: 'top', label: '頂峰收縮', voice: '夾緊', dur: top, cue: preset.phaseCues.top, freq: 659 });
+    if (bot > 0) list.push({ key: 'bottom', label: '底部停頓', voice: '停住', dur: bot, cue: GENERIC_PHASE_CUES.bottom, freq: 330 });
+    list.push({ key: 'concentric', label: '向心發力', voice: '推起', dur: con, cue: GENERIC_PHASE_CUES.concentric, freq: 587 });
+    if (top > 0) list.push({ key: 'top', label: '頂峰收縮', voice: '穩住', dur: top, cue: GENERIC_PHASE_CUES.top, freq: 659 });
 
     return { list, reps };
   }
@@ -979,11 +1063,32 @@
     }, 1000);
   }
 
-  // ---------- Module 1: Free-Weight Bar Path Tracker (PyrLK + FB + ZNCC + Kalman + One-Euro) ----------
+  // ---------- Module 1: Free-Weight Bar Path Tracker + Decayed Mean Centerline + Accel Color + GIF Archive ----------
+  const TRAIL_DECAY_MS = 4500;
+  const CENTERLINE_TAU_SEC = 3.5;
+  const GIF_W = 288;
+  const GIF_H = 190;
+  const MAX_GIF_FRAMES = 72;
+
   const tracker = {
     facingMode: 'environment',
     switching: false,
-    points: [],
+    demoMode: false,
+    allPoints: [], // full set points: { x, y, t, vx, vy, aVert, aMag }
+    meanX: null,
+    weightedSumX: 0,
+    weightSum: 0,
+    prevPointMs: 0,
+    prevVx: 0,
+    prevVy: 0,
+    smoothAx: 0,
+    smoothAy: 0,
+    accelScale: 140,
+    capturedFrames: [], // { rgba: Uint8ClampedArray, t: number, ptIdx: number }
+    captureIntervalMs: 120,
+    lastCaptureMs: 0,
+    captureCanvas: null,
+    captureCtx: null,
     camStream: null,
     camRafId: null,
     engine: null,
@@ -998,29 +1103,135 @@
     return tracker.engine;
   }
 
-  function computePathMetrics(points) {
-    if (points.length < 2) return null;
-    const baseX = points[0].x;
+  function resetTrackerSeries() {
+    tracker.allPoints = [];
+    tracker.meanX = null;
+    tracker.weightedSumX = 0;
+    tracker.weightSum = 0;
+    tracker.prevPointMs = 0;
+    tracker.prevVx = 0;
+    tracker.prevVy = 0;
+    tracker.smoothAx = 0;
+    tracker.smoothAy = 0;
+    tracker.accelScale = 140;
+    tracker.capturedFrames = [];
+    tracker.captureIntervalMs = 120;
+    tracker.lastCaptureMs = 0;
+  }
+
+  function pushTrackedPoint(res, nowMs) {
+    const dt = tracker.prevPointMs > 0 ? clamp((nowMs - tracker.prevPointMs) / 1000, 0.01, 0.12) : 0.033;
+    tracker.prevPointMs = nowMs;
+
+    // Exponentially time-decayed running mean centerline X
+    const decay = Math.exp(-dt / CENTERLINE_TAU_SEC);
+    tracker.weightedSumX = tracker.weightedSumX * decay + res.x;
+    tracker.weightSum = tracker.weightSum * decay + 1;
+    tracker.meanX = tracker.weightedSumX / tracker.weightSum;
+
+    // Smoothed 2D acceleration from Kalman velocity
+    const rawAx = (res.vx - tracker.prevVx) / dt;
+    const rawAy = (res.vy - tracker.prevVy) / dt;
+    tracker.prevVx = res.vx;
+    tracker.prevVy = res.vy;
+
+    const alphaAcc = dt / (0.08 + dt);
+    tracker.smoothAx = (1 - alphaAcc) * tracker.smoothAx + alphaAcc * rawAx;
+    tracker.smoothAy = (1 - alphaAcc) * tracker.smoothAy + alphaAcc * rawAy;
+
+    // Upward vertical acceleration is positive when vy decreases (image Y points down)
+    const aVert = -tracker.smoothAy;
+    const aMag = Math.hypot(tracker.smoothAx, tracker.smoothAy);
+
+    // Smooth adaptive accel scale
+    const targetScale = Math.max(90, Math.abs(aVert) * 1.15);
+    const scaleAlpha = targetScale > tracker.accelScale ? 0.12 : 0.02;
+    tracker.accelScale = (1 - scaleAlpha) * tracker.accelScale + scaleAlpha * targetScale;
+
+    tracker.allPoints.push({
+      x: res.x,
+      y: res.y,
+      t: Date.now(),
+      vx: res.vx,
+      vy: res.vy,
+      aVert,
+      aMag,
+    });
+    if (tracker.allPoints.length > 1800) {
+      tracker.allPoints.shift();
+    }
+  }
+
+  function accelToColor(aVert, aScale, alpha = 1) {
+    const norm = clamp(aVert / Math.max(80, aScale), -1, 1);
+    let r;
+    let g;
+    let b;
+    if (norm < -0.22) {
+      // Braking / downward acceleration -> Cobalt Blue (#2563EB) to Cyan (#0EA5E9)
+      const t = clamp((-norm - 0.22) / 0.78, 0, 1);
+      r = Math.round(14 + (37 - 14) * t);
+      g = Math.round(165 + (99 - 165) * t);
+      b = Math.round(233 + (235 - 233) * t);
+    } else if (norm <= 0.22) {
+      // Steady velocity -> Emerald Green (#0F7A52)
+      r = 15;
+      g = 122;
+      b = 82;
+    } else {
+      // Upward / explosive acceleration -> Amber (#D97706) to Crimson (#DC2626)
+      const t = clamp((norm - 0.22) / 0.78, 0, 1);
+      r = Math.round(217 + (220 - 217) * t);
+      g = Math.round(119 + (38 - 119) * t);
+      b = Math.round(6 + (38 - 6) * t);
+    }
+    return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+  }
+
+  function computePathMetrics(points, meanXOverride = null) {
+    if (!points || points.length < 2) return null;
+    let sumX = 0;
+    for (let i = 0; i < points.length; i += 1) sumX += points[i].x;
+    const refX = meanXOverride !== null ? meanXOverride : sumX / points.length;
+
     let maxDrift = 0;
     let minY = points[0].y;
     let maxY = points[0].y;
+    let peakAccel = 0;
 
-    for (const pt of points) {
-      const drift = Math.abs(pt.x - baseX);
+    for (let i = 0; i < points.length; i += 1) {
+      const pt = points[i];
+      const drift = Math.abs(pt.x - refX);
       if (drift > maxDrift) maxDrift = drift;
       if (pt.y < minY) minY = pt.y;
       if (pt.y > maxY) maxY = pt.y;
+      const a = Math.abs(pt.aVert || 0);
+      if (a > peakAccel) peakAccel = a;
     }
 
     const romPx = Math.round(maxY - minY);
     const durationSec = Math.max(0.1, (points[points.length - 1].t - points[0].t) / 1000);
     const stability = Math.max(0, Math.min(100, Math.round(100 - maxDrift * 1.45)));
 
+    let templateScore = null;
+    const tpl = !tracker.demoMode ? loadTemplates().barpath : null;
+    if (tpl && window.SignalTemplate && points.length >= 20) {
+      const seg = window.SignalTemplate.trimAndSegmentBarPath(points);
+      if (seg.reps.length > 0) {
+        const scores = seg.reps.map((r) => window.SignalTemplate.scoreBarPathRep(r, tpl)).filter(Boolean);
+        if (scores.length > 0) {
+          templateScore = Math.round(scores.reduce((acc, s) => acc + s.total, 0) / scores.length);
+        }
+      }
+    }
+
     return {
       stability,
       maxDriftPx: Math.round(maxDrift),
       romPx,
+      peakAccel: Math.round(peakAccel),
       durationSec: Number(durationSec.toFixed(1)),
+      templateScore,
     };
   }
 
@@ -1029,7 +1240,11 @@
     document.getElementById('path-stability-val').textContent = stats ? `${stats.stability} / 100` : '— / 100';
     document.getElementById('path-drift-val').textContent = stats ? `${stats.maxDriftPx} px` : '— px';
     document.getElementById('path-rom-val').textContent = stats ? `${stats.romPx} px` : '— px';
+    document.getElementById('path-accel-val').textContent = stats ? `${stats.peakAccel} px/s²` : '— px/s²';
     document.getElementById('path-duration-val').textContent = stats ? `${stats.durationSec} s` : '— s';
+    document.getElementById('path-template-score-val').textContent = stats && stats.templateScore !== null
+      ? `${stats.templateScore} / 100`
+      : '—';
   }
 
   function drawTrackerReticle(ctx, trackState) {
@@ -1059,7 +1274,34 @@
     ctx.restore();
   }
 
-  function drawTrajectoryOverlay(ctx, width, height, clearBg = true) {
+  function drawAccelLegend(ctx, width, height) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(16, 21, 27, 0.72)';
+    ctx.fillRect(8, height - 24, 186, 18);
+    ctx.font = '10px sans-serif';
+    ctx.textBaseline = 'middle';
+    const items = [
+      { color: '#2563EB', label: '減速' },
+      { color: '#0F7A52', label: '穩定' },
+      { color: '#DC2626', label: '加速爆發' },
+    ];
+    let x = 14;
+    const cy = height - 15;
+    for (const item of items) {
+      ctx.fillStyle = item.color;
+      ctx.fillRect(x, cy - 3, 10, 6);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(item.label, x + 13, cy);
+      x += item.label.length * 11 + 20;
+    }
+    ctx.restore();
+  }
+
+  function drawTrajectoryOverlay(ctx, width, height, clearBg = true, opts = {}) {
+    const showFullSet = Boolean(opts.fullSet);
+    const scaleX = opts.scaleX || 1;
+    const scaleY = opts.scaleY || 1;
+
     if (clearBg) {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, width, height);
@@ -1080,19 +1322,21 @@
       }
     }
 
-    const plumbX = tracker.points.length > 0 ? tracker.points[0].x : width / 2;
+    const pts = tracker.allPoints;
+    const centerX = (tracker.meanX !== null ? tracker.meanX : (pts.length > 0 ? pts[0].x : (width / scaleX) / 2)) * scaleX;
 
     ctx.save();
     ctx.setLineDash([6, 5]);
-    ctx.strokeStyle = '#7D8897';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    if (clearBg) ctx.strokeStyle = '#7D8897';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(plumbX, 14);
-    ctx.lineTo(plumbX, height - 14);
+    ctx.moveTo(centerX, 14 * scaleY);
+    ctx.lineTo(centerX, height - 14 * scaleY);
     ctx.stroke();
     ctx.restore();
 
-    if (tracker.points.length === 0) {
+    if (pts.length === 0) {
       if (clearBg) {
         ctx.fillStyle = '#7D8897';
         ctx.font = '12px sans-serif';
@@ -1102,38 +1346,149 @@
       return;
     }
 
-    for (let i = 1; i < tracker.points.length; i += 1) {
-      const prev = tracker.points[i - 1];
-      const curr = tracker.points[i];
-      const drift = Math.abs(curr.x - plumbX);
-      ctx.strokeStyle = drift <= 16 ? '#0F7A52' : '#D97706';
-      ctx.lineWidth = 3.2;
+    const nowMs = Date.now();
+    for (let i = 1; i < pts.length; i += 1) {
+      const prev = pts[i - 1];
+      const curr = pts[i];
+      let alpha = 1;
+      let lineW = 3.2;
+      if (!showFullSet) {
+        const ageMs = nowMs - curr.t;
+        if (ageMs > TRAIL_DECAY_MS) continue;
+        const life = clamp(1 - ageMs / TRAIL_DECAY_MS, 0, 1);
+        alpha = 0.1 + 0.9 * life;
+        lineW = 1.5 + 2.1 * life;
+      }
+      ctx.strokeStyle = accelToColor(curr.aVert, tracker.accelScale, alpha);
+      ctx.lineWidth = lineW * Math.min(scaleX, scaleY);
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(prev.x, prev.y);
-      ctx.lineTo(curr.x, curr.y);
+      ctx.moveTo(prev.x * scaleX, prev.y * scaleY);
+      ctx.lineTo(curr.x * scaleX, curr.y * scaleY);
       ctx.stroke();
     }
 
-    const first = tracker.points[0];
-    const last = tracker.points[tracker.points.length - 1];
-    ctx.fillStyle = '#2563EB';
+    const markerIdx = typeof opts.highlightPtIdx === 'number'
+      ? clamp(opts.highlightPtIdx, 0, pts.length - 1)
+      : pts.length - 1;
+    const marker = pts[markerIdx];
+    ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(first.x, first.y, 5, 0, Math.PI * 2);
+    ctx.arc(marker.x * scaleX, marker.y * scaleY, 5 * Math.min(scaleX, scaleY), 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#10151B';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-    ctx.fillStyle = '#10151B';
-    ctx.beginPath();
-    ctx.arc(last.x, last.y, 4.5, 0, Math.PI * 2);
-    ctx.fill();
+    drawAccelLegend(ctx, width, height);
   }
 
   function renderIdlePathCanvas() {
     const canvas = document.getElementById('barpath-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    drawTrajectoryOverlay(ctx, canvas.width, canvas.height, true);
-    updatePathKpis(computePathMetrics(tracker.points));
+    drawTrajectoryOverlay(ctx, canvas.width, canvas.height, true, { fullSet: true });
+    updatePathKpis(computePathMetrics(tracker.allPoints, tracker.meanX));
+  }
+
+  function captureGifKeyframe(srcCanvas, nowMs) {
+    if (nowMs - tracker.lastCaptureMs < tracker.captureIntervalMs) return;
+    tracker.lastCaptureMs = nowMs;
+
+    if (!tracker.captureCanvas) {
+      tracker.captureCanvas = document.createElement('canvas');
+      tracker.captureCanvas.width = GIF_W;
+      tracker.captureCanvas.height = GIF_H;
+      tracker.captureCtx = tracker.captureCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    tracker.captureCtx.drawImage(srcCanvas, 0, 0, GIF_W, GIF_H);
+    const frameImg = tracker.captureCtx.getImageData(0, 0, GIF_W, GIF_H);
+
+    tracker.capturedFrames.push({
+      rgba: frameImg.data,
+      t: Date.now(),
+      ptIdx: Math.max(0, tracker.allPoints.length - 1),
+    });
+
+    // Subsample evenly if exceeding budget so full set remains covered
+    if (tracker.capturedFrames.length > MAX_GIF_FRAMES) {
+      tracker.capturedFrames = tracker.capturedFrames.filter((_, idx) => idx % 2 === 0);
+      tracker.captureIntervalMs = Math.min(480, tracker.captureIntervalMs * 2);
+    }
+  }
+
+  function buildArchiveGifBlob(exerciseName, stats) {
+    if (!window.SimpleGifEncoder || tracker.capturedFrames.length === 0) return null;
+
+    const compCanvas = document.createElement('canvas');
+    compCanvas.width = GIF_W;
+    compCanvas.height = GIF_H;
+    const compCtx = compCanvas.getContext('2d', { willReadFrequently: true });
+
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = GIF_W;
+    bgCanvas.height = GIF_H;
+    const bgCtx = bgCanvas.getContext('2d');
+
+    const scaleX = GIF_W / 380;
+    const scaleY = GIF_H / 250;
+
+    // Global set mean X for archived centerline
+    const pts = tracker.allPoints;
+    const globalMeanX = pts.length > 0
+      ? pts.reduce((acc, p) => acc + p.x, 0) / pts.length
+      : 190;
+    const savedMeanX = tracker.meanX;
+    tracker.meanX = globalMeanX;
+
+    const outFrames = [];
+    for (let i = 0; i < tracker.capturedFrames.length; i += 1) {
+      const f = tracker.capturedFrames[i];
+      const imgData = new ImageData(new Uint8ClampedArray(f.rgba), GIF_W, GIF_H);
+      bgCtx.putImageData(imgData, 0, 0);
+      compCtx.drawImage(bgCanvas, 0, 0);
+
+      // Foreground: ALL set trajectories + mean centerline + current frame dot
+      drawTrajectoryOverlay(compCtx, GIF_W, GIF_H, false, {
+        fullSet: true,
+        scaleX,
+        scaleY,
+        highlightPtIdx: f.ptIdx,
+      });
+
+      // Top HUD overlay with measured indicators
+      compCtx.fillStyle = 'rgba(16, 21, 27, 0.76)';
+      compCtx.fillRect(0, 0, GIF_W, 34);
+      compCtx.fillStyle = '#FFFFFF';
+      compCtx.font = 'bold 11px sans-serif';
+      compCtx.fillText(exerciseName, 8, 13);
+
+      const tplTxt = stats?.templateScore !== null && stats?.templateScore !== undefined
+        ? ` · 模板 ${stats.templateScore}`
+        : '';
+      compCtx.font = '10px sans-serif';
+      compCtx.fillStyle = '#D1FAE5';
+      compCtx.fillText(
+        `穩定 ${stats?.stability ?? 100} · 偏移 ${stats?.maxDriftPx ?? 0}px · 峰值加速度 ${stats?.peakAccel ?? 0}${tplTxt}`,
+        8,
+        27
+      );
+
+      const delayMs = i + 1 < tracker.capturedFrames.length
+        ? clamp(tracker.capturedFrames[i + 1].t - f.t, 60, 350)
+        : tracker.captureIntervalMs;
+
+      outFrames.push({
+        rgba: new Uint8ClampedArray(compCtx.getImageData(0, 0, GIF_W, GIF_H).data),
+        delayMs,
+      });
+    }
+
+    tracker.meanX = savedMeanX;
+    return window.SimpleGifEncoder.encodeGifBlob(outFrames, GIF_W, GIF_H, {
+      loop: 0,
+      defaultDelayMs: tracker.captureIntervalMs,
+    });
   }
 
   function stopCameraTracker() {
@@ -1181,7 +1536,7 @@
       }
 
       tracker.camStream = stream;
-      tracker.points = [];
+      resetTrackerSeries();
       tracker.lastTrackState = null;
       const engine = getTrackerEngine();
       if (engine) engine.reset();
@@ -1214,16 +1569,18 @@
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         }
 
+        const nowPerf = performance.now();
         if (engine && engine.status !== 'idle') {
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const res = engine.update(img, performance.now());
+          const res = engine.update(img, nowPerf);
           tracker.lastTrackState = res;
           if (res.status === 'tracking' || res.status === 'coasting') {
-            tracker.points.push({ x: res.x, y: res.y, t: Date.now() });
-            if (tracker.points.length > 360) tracker.points.shift();
+            pushTrackedPoint(res, nowPerf);
+            // Capture clean background frame BEFORE drawing live overlay
+            captureGifKeyframe(canvas, nowPerf);
           }
           if (res.status === 'tracking') {
-            statusEl.textContent = `追蹤鎖定中（信心 ${Math.round(res.confidence * 100)}% · 特徵點 ${res.inlierCount}/9）`;
+            statusEl.textContent = `追蹤鎖定中（信心 ${Math.round(res.confidence * 100)}% · 特徵點 ${res.inlierCount}/9 · GIF ${tracker.capturedFrames.length} 幀）`;
           } else if (res.status === 'coasting') {
             statusEl.textContent = `短暫遮擋推估中（重鎖定搜尋 #${res.lostFrames}）`;
           } else if (res.status === 'lost') {
@@ -1231,9 +1588,9 @@
           }
         }
 
-        drawTrajectoryOverlay(ctx, canvas.width, canvas.height, false);
+        drawTrajectoryOverlay(ctx, canvas.width, canvas.height, false, { fullSet: false });
         drawTrackerReticle(ctx, tracker.lastTrackState);
-        updatePathKpis(computePathMetrics(tracker.points));
+        updatePathKpis(computePathMetrics(tracker.allPoints, tracker.meanX));
         tracker.camRafId = requestAnimationFrame(loop);
       };
 
@@ -1265,10 +1622,47 @@
     }
   }
 
+  // ---------- Archive List Rendering & GIF Modal ----------
+  const activeObjectUrls = [];
+
+  function revokeActiveObjectUrls() {
+    while (activeObjectUrls.length > 0) {
+      URL.revokeObjectURL(activeObjectUrls.pop());
+    }
+  }
+
+  function openGifDialog(blob, record) {
+    const dialog = document.getElementById('gif-preview-dialog');
+    const img = document.getElementById('gif-dialog-img');
+    const meta = document.getElementById('gif-dialog-meta');
+    const dl = document.getElementById('gif-dialog-download');
+    if (!dialog || !img || !dl) return;
+
+    if (img.dataset.objUrl) {
+      URL.revokeObjectURL(img.dataset.objUrl);
+    }
+    const url = URL.createObjectURL(blob);
+    img.dataset.objUrl = url;
+    img.src = url;
+    dl.href = url;
+    dl.download = `barpath-${record.id || Date.now()}.gif`;
+    if (meta) {
+      const tpl = record.templateScore !== null && record.templateScore !== undefined
+        ? ` · 模板 ${record.templateScore}/100`
+        : '';
+      meta.textContent = `${record.exercise} · 穩定度 ${record.stabilityScore}/100 · 偏移 ${record.maxDriftPx}px · 峰值加速度 ${record.peakAccel || 0}${tpl}`;
+    }
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', 'open');
+  }
+
   function renderTrainSets() {
     const list = document.getElementById('train-sets-list');
     const empty = document.getElementById('train-sets-empty');
     if (!list || !empty) return;
+    revokeActiveObjectUrls();
+    refreshExerciseDatalist();
+
     const sets = loadTrainSets();
     list.innerHTML = '';
     empty.hidden = sets.length > 0;
@@ -1281,8 +1675,11 @@
 
       if (s.type === 'mmc') {
         const modeLabel = s.mode === 'motion' ? '慣性感測' : s.mode === 'pose' ? '姿態紀錄' : '感測';
+        const tplMeta = s.templateScore !== null && s.templateScore !== undefined
+          ? ` · 模板 ${s.templateScore}/100`
+          : '';
         const rightMeta = s.mode
-          ? `完成 ${s.reps || 0} 下 · 提示 ${s.alertsCount || 0} 次${s.fatigueReached ? ' · 已達力竭段' : ''}`
+          ? `完成 ${s.reps || 0} 下 · 提示 ${s.alertsCount || 0} 次${s.fatigueReached ? ' · 已達力竭段' : ''}${tplMeta}`
           : `感受度 ${s.rating || 3}/5`;
         li.innerHTML = `
           <div class="history-item-head tabular-nums">
@@ -1292,15 +1689,58 @@
           <p class="history-item-body">${s.summary || s.note || '已完成組中感測紀錄'}</p>
         `;
       } else {
+        const tplMeta = s.templateScore !== null && s.templateScore !== undefined
+          ? ` · 模板 ${s.templateScore}/100`
+          : '';
         li.innerHTML = `
           <div class="history-item-head tabular-nums">
             <span>[軌跡] ${s.exercise} · ${timeStr}</span>
             <span>穩定度 ${s.stabilityScore}/100 · 偏移 ${s.maxDriftPx}px</span>
           </div>
           <p class="history-item-body tabular-nums">
-            完成 ${s.reps} 下 · TUT ${s.tutSec}s · 垂直行程 ${s.romPx}px
+            垂直行程 ${s.romPx}px · 峰值加速度 ${s.peakAccel || 0} px/s² · 耗時 ${s.durationSec || s.tutSec || 0}s${tplMeta}
           </p>
         `;
+
+        if (s.hasGif && s.gifId) {
+          const wrap = document.createElement('div');
+          wrap.className = 'archive-gif-wrap';
+          li.appendChild(wrap);
+
+          loadGifBlob(s.gifId).then((blob) => {
+            if (!blob || !wrap.isConnected) return;
+            const url = URL.createObjectURL(blob);
+            activeObjectUrls.push(url);
+
+            const img = document.createElement('img');
+            img.className = 'archive-gif-thumb';
+            img.src = url;
+            img.alt = `${s.exercise} 封存軌跡 GIF`;
+            img.addEventListener('click', () => openGifDialog(blob, s));
+
+            const actions = document.createElement('div');
+            actions.className = 'archive-gif-actions';
+
+            const viewBtn = document.createElement('button');
+            viewBtn.type = 'button';
+            viewBtn.className = 'btn btn-secondary btn-sm';
+            viewBtn.textContent = '放大檢視';
+            viewBtn.addEventListener('click', () => openGifDialog(blob, s));
+
+            const dlLink = document.createElement('a');
+            dlLink.className = 'btn btn-secondary btn-sm';
+            dlLink.href = url;
+            dlLink.download = `barpath-${s.id || 'archive'}.gif`;
+            dlLink.textContent = '下載 GIF';
+
+            actions.appendChild(viewBtn);
+            actions.appendChild(dlLink);
+            wrap.appendChild(img);
+            wrap.appendChild(actions);
+          }).catch(() => {
+            // Ignore missing IndexedDB blob on other devices
+          });
+        }
       }
       list.appendChild(li);
     }
@@ -1310,18 +1750,6 @@
   function bindTrainerEvents() {
     document.querySelectorAll('[data-train-sub]').forEach((btn) => {
       btn.addEventListener('click', () => switchTrainSubTab(btn.dataset.trainSub));
-    });
-
-    const exerciseSelect = document.getElementById('train-exercise');
-    exerciseSelect.addEventListener('change', () => {
-      const preset = getSelectedPreset();
-      document.getElementById('tempo-ecc').value = preset.tempo[0];
-      document.getElementById('tempo-bot').value = preset.tempo[1];
-      document.getElementById('tempo-con').value = preset.tempo[2];
-      document.getElementById('tempo-top').value = preset.tempo[3];
-      stopMotionTracking();
-      renderMmcModule();
-      stopMetronome(true);
     });
 
     document.getElementById('mmc-toggle-voice').addEventListener('click', (e) => {
@@ -1345,23 +1773,74 @@
     document.getElementById('mmc-motion-sim-ok-btn').addEventListener('click', () => startMotionSimulation('controlled_fatigue'));
     document.getElementById('mmc-motion-sim-fast-btn').addEventListener('click', () => startMotionSimulation('eccentric_fast'));
 
+    // MMC Demo-Set Template Controls
+    document.getElementById('mmc-demo-start-btn').addEventListener('click', () => {
+      mmcLive.demoMode = true;
+      resetMmcSession();
+      document.getElementById('mmc-demo-start-btn').disabled = true;
+      document.getElementById('mmc-demo-finish-btn').disabled = false;
+      updateTemplateStatusUi();
+      updateMmcHud('ok', '示範錄製模式', '請啟動慣性感測或模擬測試完成 2-5 下標準示範，再點「完成示範建模板」');
+      toast('已進入肌肉念動示範錄製模式。');
+    });
+
+    document.getElementById('mmc-demo-finish-btn').addEventListener('click', () => {
+      stopMotionTracking();
+      mmcLive.demoMode = false;
+      document.getElementById('mmc-demo-start-btn').disabled = false;
+      document.getElementById('mmc-demo-finish-btn').disabled = true;
+
+      if (!window.SignalTemplate) return;
+      const seg = window.SignalTemplate.trimAndSegmentMmc(mmcLive.rawSamples, mmcLive.dsp.sigmaNoise);
+      if (seg.reps.length === 0) {
+        updateTemplateStatusUi();
+        toast('未偵測到完整示範反覆次數，請重新錄製示範組。');
+        return;
+      }
+
+      const tpl = window.SignalTemplate.buildMmcTemplate(seg.reps);
+      const templates = loadTemplates();
+      templates.mmc = tpl;
+      saveTemplates(templates);
+      updateTemplateStatusUi();
+
+      const trimmedPct = Math.round((1 - seg.trimSummary.keptSamples / Math.max(1, seg.trimSummary.totalSamples)) * 100);
+      const dropMsg = seg.trimSummary.droppedEdgeReps > 0 ? `（剔除 ${seg.trimSummary.droppedEdgeReps} 段邊界雜訊）` : '';
+      toast(`已裁減 ${trimmedPct}% 前後空白${dropMsg}，擷取 ${tpl.repCount} 下建立肌肉念動模板！`);
+      updateMmcHud('ok', '模板已就緒', `平均 ${tpl.meanDurSec}s/下 · 峰加速 +${tpl.meanPeakPos}/-${tpl.meanPeakNeg} m/s²`);
+    });
+
+    document.getElementById('mmc-demo-clear-btn').addEventListener('click', () => {
+      const templates = loadTemplates();
+      templates.mmc = null;
+      saveTemplates(templates);
+      mmcLive.repScores = [];
+      updateTemplateStatusUi();
+      updateMmcHud('idle', '模板已清除', '已移除肌肉念動示範模板');
+      toast('已清除肌肉念動示範模板。');
+    });
+
     document.getElementById('save-mmc-btn').addEventListener('click', () => {
-      const preset = getSelectedPreset();
+      const exerciseName = getExerciseName();
       const sets = loadTrainSets();
       const latestEv = mmcLive.events[0]?.text || `感測完成（提示 ${mmcLive.alertsCount} 次）`;
+      const avgTplScore = mmcLive.repScores.length > 0
+        ? Math.round(mmcLive.repScores.reduce((a, b) => a + b.total, 0) / mmcLive.repScores.length)
+        : null;
       sets.unshift({
         type: 'mmc',
         mode: 'motion',
         createdAt: new Date().toISOString(),
-        exercise: preset.name,
+        exercise: exerciseName,
         reps: mmcLive.dsp.repCount,
         alertsCount: mmcLive.alertsCount,
         fatigueReached: mmcLive.fatigueReached,
+        templateScore: avgTplScore,
         summary: latestEv,
       });
       saveTrainSets(sets);
       renderTrainSets();
-      toast(`已儲存「${preset.name}」感測紀錄。`);
+      toast(`已儲存「${exerciseName}」感測紀錄。`);
     });
 
     // Metronome
@@ -1390,6 +1869,53 @@
     document.getElementById('cam-start-btn').addEventListener('click', startCameraTracker);
     document.getElementById('cam-stop-btn').addEventListener('click', stopCameraTracker);
 
+    // Bar Path Demo-Set Template Controls
+    document.getElementById('path-demo-start-btn').addEventListener('click', () => {
+      tracker.demoMode = true;
+      resetTrackerSeries();
+      const engine = getTrackerEngine();
+      if (engine) engine.reset();
+      tracker.lastTrackState = null;
+      document.getElementById('path-demo-start-btn').disabled = true;
+      document.getElementById('path-demo-finish-btn').disabled = false;
+      updateTemplateStatusUi();
+      if (!tracker.camStream) renderIdlePathCanvas();
+      toast('已進入槓鈴示範組錄製：請開啟鏡頭並鎖定端點做 2-5 下標準動作。');
+    });
+
+    document.getElementById('path-demo-finish-btn').addEventListener('click', () => {
+      tracker.demoMode = false;
+      document.getElementById('path-demo-start-btn').disabled = false;
+      document.getElementById('path-demo-finish-btn').disabled = true;
+
+      if (!window.SignalTemplate) return;
+      const seg = window.SignalTemplate.trimAndSegmentBarPath(tracker.allPoints);
+      if (seg.reps.length === 0) {
+        updateTemplateStatusUi();
+        toast('未偵測到完整上下行程（至少需 1 下明確位移），請再試一次。');
+        return;
+      }
+
+      const tpl = window.SignalTemplate.buildBarPathTemplate(seg.reps);
+      const templates = loadTemplates();
+      templates.barpath = tpl;
+      saveTemplates(templates);
+      updateTemplateStatusUi();
+
+      const trimmedPct = Math.round((1 - seg.trimSummary.keptPts / Math.max(1, seg.trimSummary.totalPts)) * 100);
+      const dropMsg = seg.trimSummary.droppedEdgeReps > 0 ? `（剔除 ${seg.trimSummary.droppedEdgeReps} 段出槓/放槓雜訊）` : '';
+      toast(`已裁減 ${trimmedPct}% 前後空白${dropMsg}，擷取 ${tpl.repCount} 下建立軌跡模板！`);
+    });
+
+    document.getElementById('path-demo-clear-btn').addEventListener('click', () => {
+      const templates = loadTemplates();
+      templates.barpath = null;
+      saveTemplates(templates);
+      updateTemplateStatusUi();
+      updatePathKpis(computePathMetrics(tracker.allPoints, tracker.meanX));
+      toast('已清除軌跡示範模板。');
+    });
+
     const canvas = document.getElementById('barpath-canvas');
     function canvasCoords(ev) {
       const rect = canvas.getBoundingClientRect();
@@ -1409,14 +1935,15 @@
       const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const engine = getTrackerEngine();
       if (engine) {
+        resetTrackerSeries();
         tracker.lastTrackState = engine.init(img, pt.x, pt.y, performance.now());
-        tracker.points = [{ x: pt.x, y: pt.y, t: Date.now() }];
+        pushTrackedPoint({ x: pt.x, y: pt.y, vx: 0, vy: 0 }, performance.now());
         document.getElementById('cam-status-text').textContent = `已鎖定特徵點 (${Math.round(pt.x)}, ${Math.round(pt.y)})，追蹤中。`;
       }
     });
 
     document.getElementById('clear-path-btn').addEventListener('click', () => {
-      tracker.points = [];
+      resetTrackerSeries();
       tracker.lastTrackState = null;
       const engine = getTrackerEngine();
       if (engine) engine.reset();
@@ -1424,23 +1951,57 @@
       else updatePathKpis(null);
     });
 
-    document.getElementById('save-set-btn').addEventListener('click', () => {
-      const preset = getSelectedPreset();
-      const stats = tracker.lastStats || { stability: 100, maxDriftPx: 0, romPx: 0 };
+    document.getElementById('save-set-btn').addEventListener('click', async () => {
+      const exerciseName = getExerciseName();
+      const stats = computePathMetrics(tracker.allPoints, tracker.meanX)
+        || tracker.lastStats
+        || { stability: 100, maxDriftPx: 0, romPx: 0, peakAccel: 0, durationSec: 0, templateScore: null };
+
+      const recordId = `path_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      let hasGif = false;
+      let gifId = null;
+
+      if (tracker.capturedFrames.length > 0 && window.SimpleGifEncoder) {
+        try {
+          toast('正在合成軌跡封存 GIF…');
+          const blob = buildArchiveGifBlob(exerciseName, stats);
+          if (blob) {
+            await saveGifBlob(recordId, blob);
+            hasGif = true;
+            gifId = recordId;
+          }
+        } catch {
+          hasGif = false;
+          gifId = null;
+        }
+      }
+
       const sets = loadTrainSets();
       sets.unshift({
+        id: recordId,
         type: 'path',
         createdAt: new Date().toISOString(),
-        exercise: preset.name,
-        reps: metro.currentRep || Number(document.getElementById('tempo-target-reps').value) || 10,
+        exercise: exerciseName,
+        reps: metro.currentRep || Number(document.getElementById('tempo-target-reps').value) || 0,
         tutSec: Math.round(metro.totalTutSec),
+        durationSec: stats.durationSec,
         stabilityScore: stats.stability,
         maxDriftPx: stats.maxDriftPx,
         romPx: stats.romPx,
+        peakAccel: stats.peakAccel,
+        templateScore: stats.templateScore,
+        hasGif,
+        gifId,
       });
       saveTrainSets(sets);
       renderTrainSets();
-      toast(`已儲存「${preset.name}」軌跡紀錄。`);
+      toast(hasGif ? `已封存「${exerciseName}」軌跡 GIF！` : `已儲存「${exerciseName}」軌跡紀錄。`);
+    });
+
+    document.getElementById('close-gif-dialog-btn')?.addEventListener('click', () => {
+      const dialog = document.getElementById('gif-preview-dialog');
+      if (dialog?.open) dialog.close();
+      else dialog?.removeAttribute('open');
     });
 
     document.getElementById('sync-trained-btn').addEventListener('click', () => {
@@ -1454,6 +2015,7 @@
   // Boot (browser) or export DSP helpers (Node unit tests)
   if (typeof document !== 'undefined') {
     bindTrainerEvents();
+    updateTemplateStatusUi();
     renderMmcModule();
     renderIdlePathCanvas();
     renderTrainSets();
@@ -1464,6 +2026,7 @@
       createInertialState,
       stepInertialSample,
       generateSimulatedAccelSample,
+      accelToColor,
     };
   }
 })();
