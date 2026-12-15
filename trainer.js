@@ -978,9 +978,9 @@
 
   // ---------- Module 1: Free-Weight Bar Path Tracker (PyrLK + FB + ZNCC + Kalman + One-Euro) ----------
   const tracker = {
-    mode: 'sim',
+    facingMode: 'environment',
+    switching: false,
     points: [],
-    drawing: false,
     camStream: null,
     camRafId: null,
     engine: null,
@@ -1094,7 +1094,7 @@
         ctx.fillStyle = '#7B8794';
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('垂直基準線（在畫布上下拖曳或點選預設軌跡）', width / 2, height / 2);
+        ctx.fillText('開啟鏡頭後點擊畫面鎖定槓鈴端點', width / 2, height / 2);
       }
       return;
     }
@@ -1125,43 +1125,12 @@
     ctx.fill();
   }
 
-  function renderSimCanvas() {
+  function renderIdlePathCanvas() {
     const canvas = document.getElementById('barpath-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     drawTrajectoryOverlay(ctx, canvas.width, canvas.height, true);
     updatePathKpis(computePathMetrics(tracker.points));
-  }
-
-  function runSimulatedTrajectory(withDrift) {
-    if (tracker.mode === 'cam') stopCameraTracker();
-    const canvas = document.getElementById('barpath-canvas');
-    const midX = canvas.width / 2;
-    const topY = 36;
-    const botY = canvas.height - 34;
-    const steps = 42;
-    const now = Date.now();
-    const pts = [];
-
-    for (let i = 0; i <= steps; i += 1) {
-      const progress = i / steps;
-      const downPhase = progress <= 0.65;
-      const yNorm = downPhase ? progress / 0.65 : 1 - (progress - 0.65) / 0.35;
-      const y = topY + yNorm * (botY - topY);
-
-      const driftOffset = withDrift
-        ? Math.sin(progress * Math.PI * 1.4) * 34 + (downPhase ? 6 : -14)
-        : Math.sin(progress * Math.PI * 2) * 4;
-
-      pts.push({
-        x: midX + driftOffset,
-        y,
-        t: now + i * 95,
-      });
-    }
-
-    tracker.points = pts;
-    renderSimCanvas();
   }
 
   function stopCameraTracker() {
@@ -1184,20 +1153,38 @@
   }
 
   async function startCameraTracker() {
+    if (tracker.switching) return;
+    tracker.switching = true;
     const statusEl = document.getElementById('cam-status-text');
     if (!navigator.mediaDevices?.getUserMedia) {
-      statusEl.textContent = '此瀏覽器不支援鏡頭存取，請改用「模擬／觸控」模式。';
+      statusEl.textContent = '此瀏覽器不支援鏡頭存取（需在 HTTPS 環境下使用）。';
+      tracker.switching = false;
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-      });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: tracker.facingMode }, width: { ideal: 640 }, height: { ideal: 480 } },
+        });
+      } catch (constraintErr) {
+        if (constraintErr?.name === 'OverconstrainedError' || constraintErr?.name === 'NotFoundError') {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 640 }, height: { ideal: 480 } },
+          });
+        } else {
+          throw constraintErr;
+        }
+      }
+
       tracker.camStream = stream;
       tracker.points = [];
       tracker.lastTrackState = null;
       const engine = getTrackerEngine();
       if (engine) engine.reset();
+
+      const actualFacing = stream.getVideoTracks()[0]?.getSettings?.().facingMode || tracker.facingMode;
+      const shouldMirror = actualFacing === 'user';
 
       const video = document.getElementById('cam-video');
       video.srcObject = stream;
@@ -1206,14 +1193,23 @@
       document.getElementById('cam-start-btn').disabled = true;
       document.getElementById('cam-stop-btn').disabled = false;
       const backendTag = engine ? engine.backend : 'pyrlk';
-      statusEl.textContent = `鏡頭已啟動（${backendTag}）：點擊畫面上的槓鈴端點或標記以鎖定追蹤。`;
+      const facingLabel = shouldMirror ? '前鏡頭・鏡像' : '後鏡頭';
+      statusEl.textContent = `${facingLabel}已啟動（${backendTag}）：點擊畫面上的槓鈴端點或標記以鎖定追蹤。`;
 
       const canvas = document.getElementById('barpath-canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
       const loop = () => {
         if (!tracker.camStream) return;
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        if (shouldMirror) {
+          ctx.save();
+          ctx.translate(canvas.width, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        } else {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        }
 
         if (engine && engine.status !== 'idle') {
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -1240,7 +1236,29 @@
 
       tracker.camRafId = requestAnimationFrame(loop);
     } catch (err) {
-      statusEl.textContent = `無法開啟鏡頭（${err.message}），可切換回「模擬／觸控」模式。`;
+      statusEl.textContent = `無法開啟鏡頭（${err.message}），請確認已授權相機權限。`;
+    } finally {
+      tracker.switching = false;
+    }
+  }
+
+  async function setCameraFacing(nextFacing) {
+    if (tracker.switching || tracker.facingMode === nextFacing) return;
+    tracker.facingMode = nextFacing;
+    const envBtn = document.getElementById('cam-facing-env-btn');
+    const userBtn = document.getElementById('cam-facing-user-btn');
+    const isUser = nextFacing === 'user';
+    envBtn.classList.toggle('is-active', !isUser);
+    envBtn.setAttribute('aria-pressed', String(!isUser));
+    userBtn.classList.toggle('is-active', isUser);
+    userBtn.setAttribute('aria-pressed', String(isUser));
+
+    if (tracker.camStream) {
+      stopCameraTracker();
+      await startCameraTracker();
+    } else {
+      document.getElementById('cam-status-text').textContent =
+        `已選擇${isUser ? '前鏡頭（鏡像）' : '後鏡頭'}，點擊「開啟鏡頭追蹤」開始。`;
     }
   }
 
@@ -1363,30 +1381,9 @@
       btn.addEventListener('click', () => startRestTimer(Number(btn.dataset.sec) || 90));
     });
 
-    // Trajectory Mode toggle
-    const modeSimBtn = document.getElementById('mode-sim-btn');
-    const modeCamBtn = document.getElementById('mode-cam-btn');
-    const camControls = document.getElementById('cam-controls');
-    const canvasHint = document.getElementById('canvas-hint-text');
-
-    modeSimBtn.addEventListener('click', () => {
-      tracker.mode = 'sim';
-      stopCameraTracker();
-      modeSimBtn.classList.add('is-active');
-      modeCamBtn.classList.remove('is-active');
-      camControls.hidden = true;
-      canvasHint.textContent = '在畫布上下拖曳測試，或點選下方預設軌跡：';
-      renderSimCanvas();
-    });
-
-    modeCamBtn.addEventListener('click', () => {
-      tracker.mode = 'cam';
-      modeCamBtn.classList.add('is-active');
-      modeSimBtn.classList.remove('is-active');
-      camControls.hidden = false;
-      canvasHint.textContent = '開啟鏡頭後，點擊畫面上的槓鈴端點或標記即可鎖定追蹤。';
-    });
-
+    // Trajectory Camera controls
+    document.getElementById('cam-facing-env-btn').addEventListener('click', () => setCameraFacing('environment'));
+    document.getElementById('cam-facing-user-btn').addEventListener('click', () => setCameraFacing('user'));
     document.getElementById('cam-start-btn').addEventListener('click', startCameraTracker);
     document.getElementById('cam-stop-btn').addEventListener('click', stopCameraTracker);
 
@@ -1400,45 +1397,27 @@
     }
 
     canvas.addEventListener('pointerdown', (ev) => {
-      const pt = canvasCoords(ev);
-      if (tracker.mode === 'cam') {
-        if (!tracker.camStream) return;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const engine = getTrackerEngine();
-        if (engine) {
-          tracker.lastTrackState = engine.init(img, pt.x, pt.y, performance.now());
-          tracker.points = [{ x: pt.x, y: pt.y, t: Date.now() }];
-          document.getElementById('cam-status-text').textContent = `已鎖定特徵點 (${Math.round(pt.x)}, ${Math.round(pt.y)})，追蹤中。`;
-        }
+      if (!tracker.camStream) {
+        document.getElementById('cam-status-text').textContent = '請先點擊「開啟鏡頭追蹤」，再點擊畫面上的槓鈴端點鎖定目標。';
         return;
       }
-
-      tracker.drawing = true;
-      tracker.points = [{ x: pt.x, y: pt.y, t: Date.now() }];
-      canvas.setPointerCapture(ev.pointerId);
-      renderSimCanvas();
-    });
-
-    canvas.addEventListener('pointermove', (ev) => {
-      if (tracker.mode !== 'sim' || !tracker.drawing) return;
       const pt = canvasCoords(ev);
-      tracker.points.push({ x: pt.x, y: pt.y, t: Date.now() });
-      renderSimCanvas();
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const engine = getTrackerEngine();
+      if (engine) {
+        tracker.lastTrackState = engine.init(img, pt.x, pt.y, performance.now());
+        tracker.points = [{ x: pt.x, y: pt.y, t: Date.now() }];
+        document.getElementById('cam-status-text').textContent = `已鎖定特徵點 (${Math.round(pt.x)}, ${Math.round(pt.y)})，追蹤中。`;
+      }
     });
 
-    canvas.addEventListener('pointerup', () => {
-      tracker.drawing = false;
-    });
-
-    document.getElementById('sim-ideal-btn').addEventListener('click', () => runSimulatedTrajectory(false));
-    document.getElementById('sim-drift-btn').addEventListener('click', () => runSimulatedTrajectory(true));
     document.getElementById('clear-path-btn').addEventListener('click', () => {
       tracker.points = [];
       tracker.lastTrackState = null;
       const engine = getTrackerEngine();
       if (engine) engine.reset();
-      if (tracker.mode === 'sim') renderSimCanvas();
+      if (!tracker.camStream) renderIdlePathCanvas();
       else updatePathKpis(null);
     });
 
@@ -1473,7 +1452,7 @@
   if (typeof document !== 'undefined') {
     bindTrainerEvents();
     renderMmcModule();
-    renderSimCanvas();
+    renderIdlePathCanvas();
     renderTrainSets();
   }
   if (typeof module !== 'undefined' && module.exports) {

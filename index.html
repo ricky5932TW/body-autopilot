@@ -196,19 +196,20 @@
               <h2 id="barpath-heading">自由重量軌跡量測</h2>
               <p class="card-desc">追蹤槓鈴或啞鈴的垂直行程與水平偏移。</p>
             </div>
-            <div class="mode-pills" role="group" aria-label="軌跡量測模式">
-              <button type="button" class="range-btn is-active" id="mode-sim-btn">模擬／觸控</button>
-              <button type="button" class="range-btn" id="mode-cam-btn">手機鏡頭</button>
+            <div class="mode-pills" role="group" aria-label="鏡頭選擇">
+              <button type="button" class="range-btn is-active" id="cam-facing-env-btn" aria-pressed="true">後鏡頭</button>
+              <button type="button" class="range-btn" id="cam-facing-user-btn" aria-pressed="false">前鏡頭</button>
             </div>
           </div>
 
-          <div id="cam-controls" class="cam-controls" hidden>
+          <div id="cam-controls" class="cam-controls">
             <p class="card-desc" id="cam-status-text">
               開啟鏡頭後，點擊畫面上的槓鈴端點或標記即可開始追蹤。
             </p>
             <div class="drop-actions">
               <button type="button" class="btn btn-accent btn-sm" id="cam-start-btn">開啟鏡頭追蹤</button>
               <button type="button" class="btn btn-secondary btn-sm" id="cam-stop-btn" disabled>停止鏡頭</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="clear-path-btn">清除軌跡</button>
             </div>
           </div>
 
@@ -217,14 +218,8 @@
             <video id="cam-video" playsinline muted hidden></video>
           </div>
           <p class="canvas-hint" id="canvas-hint-text">
-            在畫布上下拖曳測試，或點選下方預設軌跡：
+            開啟鏡頭後，點擊畫面上的槓鈴端點或標記即可鎖定追蹤。
           </p>
-
-          <div class="chip-row">
-            <button type="button" class="example-chip" id="sim-ideal-btn">模擬垂直軌跡</button>
-            <button type="button" class="example-chip" id="sim-drift-btn">模擬偏移軌跡</button>
-            <button type="button" class="example-chip" id="clear-path-btn">清除軌跡</button>
-          </div>
 
           <div class="judge-kpi-grid tabular-nums">
             <div class="kpi-box">
