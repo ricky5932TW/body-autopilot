@@ -2,6 +2,8 @@
   'use strict';
 
   const STORAGE_KEY = 'body_autopilot_v2';
+  const TRAIN_STORAGE_KEY = 'body_autopilot_train_v1';
+  const CLOUD_API_URL = '/api/state';
   const KCAL_PER_KG = 7700;
 
   const SCHEDULE_LABELS = {
@@ -211,6 +213,7 @@
 
     return {
       isDemoData: true,
+      updatedAt: null,
       settings: existingSettings ? { ...existingSettings } : createDefaultSettings(),
       scheduler: {
         lastAutoRunAt: new Date().toISOString(),
@@ -226,6 +229,7 @@
     const settings = existingSettings ? { ...existingSettings } : createDefaultSettings();
     return {
       isDemoData: false,
+      updatedAt: null,
       settings,
       scheduler: {
         lastAutoRunAt: new Date().toISOString(),
@@ -237,42 +241,52 @@
     };
   }
 
+  function normalizeLoadedState(parsed) {
+    if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
+      return createBlankState();
+    }
+    if (!parsed.scheduler || !parsed.scheduler.lastAutoRunAt) {
+      parsed.scheduler = { lastAutoRunAt: new Date().toISOString() };
+    }
+    if (!SCHEDULE_LABELS[parsed.settings.scheduleCadence]) {
+      parsed.settings.scheduleCadence = 'immediate';
+    }
+    if (!Array.isArray(parsed.pendingUploads)) parsed.pendingUploads = [];
+    if (!Array.isArray(parsed.entries)) parsed.entries = [];
+    if (!Array.isArray(parsed.analysisHistory)) parsed.analysisHistory = [];
+    if (!parsed.dailyLogs || typeof parsed.dailyLogs !== 'object') parsed.dailyLogs = {};
+    if (typeof parsed.updatedAt !== 'string') parsed.updatedAt = null;
+    if (typeof parsed.isDemoData !== 'boolean') {
+      const hasSeedEntry = parsed.entries.some(
+        (e) => e && (e.name === '早上蛋餅、無糖豆漿' || e.sourceText === '早上蛋餅、無糖豆漿')
+      );
+      const hasSeedAnalysis = Boolean(
+        parsed.analysisHistory[0]?.summary?.startsWith('上週 7 日移動平均體重變化 -0.45 kg')
+      );
+      parsed.isDemoData = Boolean(hasSeedEntry && hasSeedAnalysis);
+    }
+    return parsed;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return createBlankState();
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
-        return createBlankState();
-      }
-      if (!parsed.scheduler || !parsed.scheduler.lastAutoRunAt) {
-        parsed.scheduler = { lastAutoRunAt: new Date().toISOString() };
-      }
-      if (!SCHEDULE_LABELS[parsed.settings.scheduleCadence]) {
-        parsed.settings.scheduleCadence = 'immediate';
-      }
-      if (!Array.isArray(parsed.pendingUploads)) parsed.pendingUploads = [];
-      if (!Array.isArray(parsed.entries)) parsed.entries = [];
-      if (!Array.isArray(parsed.analysisHistory)) parsed.analysisHistory = [];
-      if (!parsed.dailyLogs || typeof parsed.dailyLogs !== 'object') parsed.dailyLogs = {};
-      if (typeof parsed.isDemoData !== 'boolean') {
-        const hasSeedEntry = parsed.entries.some(
-          (e) => e && (e.name === '早上蛋餅、無糖豆漿' || e.sourceText === '早上蛋餅、無糖豆漿')
-        );
-        const hasSeedAnalysis = Boolean(
-          parsed.analysisHistory[0]?.summary?.startsWith('上週 7 日移動平均體重變化 -0.45 kg')
-        );
-        parsed.isDemoData = Boolean(hasSeedEntry && hasSeedAnalysis);
-      }
-      return parsed;
+      return normalizeLoadedState(JSON.parse(raw));
     } catch {
       return createBlankState();
     }
   }
 
-  function saveState() {
+  function saveState(options = {}) {
     try {
+      if (!options.skipTimestamp) {
+        state.updatedAt = new Date().toISOString();
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (!options.skipCloud) {
+        scheduleCloudSync();
+      }
     } catch {
       showToast('本機儲存空間已滿，請刪除部分圖片或匯出備份。');
     }
@@ -1757,7 +1771,7 @@
         if (!parsed || !parsed.settings || !parsed.dailyLogs) {
           throw new Error('JSON 結構不符');
         }
-        state = parsed;
+        state = normalizeLoadedState(parsed);
         saveState();
         renderAll();
         showToast('匯入 JSON 備份成功。');
@@ -1778,6 +1792,22 @@
     clearDialog.addEventListener('click', (e) => {
       if (e.target === clearDialog) clearDialog.close();
     });
+    document.getElementById('sync-now-btn')?.addEventListener('click', async () => {
+      const btn = document.getElementById('sync-now-btn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '同步中…';
+      }
+      try {
+        await pullAndReconcileCloudState({ manual: true });
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '立即同步';
+        }
+      }
+    });
+
     document.getElementById('confirm-clear-btn').addEventListener('click', () => {
       state = createBlankState(state.settings);
       saveState();
@@ -1785,6 +1815,202 @@
       renderAll();
       showToast('已清空資料。');
     });
+  }
+
+  // ---------- Vercel Blob Cloud Sync (Local-First) ----------
+  let cloudSyncTimer = null;
+  let cloudAvailable = typeof window !== 'undefined' && window.location?.protocol !== 'file:';
+  let cloudSyncInFlight = false;
+
+  function readLocalTrainSets() {
+    try {
+      const raw = localStorage.getItem(TRAIN_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeLocalTrainSets(list) {
+    try {
+      localStorage.setItem(TRAIN_STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('body-autopilot:cloud-synced'));
+      }
+    } catch {
+      // ignore quota error
+    }
+  }
+
+  function hasMeaningfulLocalData() {
+    return (
+      !state.isDemoData &&
+      (state.entries.length > 0 ||
+        Object.keys(state.dailyLogs).length > 0 ||
+        state.pendingUploads.length > 0 ||
+        readLocalTrainSets().length > 0)
+    );
+  }
+
+  function formatSyncClock(isoStr) {
+    const d = isoStr ? new Date(isoStr) : new Date();
+    if (Number.isNaN(d.getTime())) return '剛剛';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function setCloudSyncStatus(text, syncState = '') {
+    const el = document.getElementById('cloud-sync-status');
+    if (!el) return;
+    el.textContent = text;
+    if (syncState) {
+      el.dataset.syncState = syncState;
+    } else {
+      delete el.dataset.syncState;
+    }
+  }
+
+  async function pushCloudState({ keepalive = false, manual = false } = {}) {
+    if (!cloudAvailable) return false;
+
+    const updatedAt = state.updatedAt || new Date().toISOString();
+    state.updatedAt = updatedAt;
+
+    const body = JSON.stringify({
+      version: 1,
+      updatedAt,
+      appState: state,
+      trainSets: readLocalTrainSets(),
+    });
+
+    const fetchOpts = {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    };
+    if (keepalive && body.length < 55000) {
+      fetchOpts.keepalive = true;
+    }
+
+    try {
+      const res = await fetch(CLOUD_API_URL, fetchOpts);
+      if (res.status === 404 || res.status === 405) {
+        cloudAvailable = false;
+        setCloudSyncStatus('雲端同步：僅本機模式');
+        return false;
+      }
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) msg = errJson.error;
+        } catch {
+          // ignore
+        }
+        setCloudSyncStatus(`雲端同步失敗（${msg}）`, 'error');
+        if (manual) showToast(`雲端同步失敗：${msg}`);
+        return false;
+      }
+      setCloudSyncStatus(`雲端同步：已同步至 Vercel Blob（${formatSyncClock(updatedAt)}）`, 'ok');
+      if (manual) showToast('已同步至 Vercel Blob。');
+      return true;
+    } catch {
+      setCloudSyncStatus('雲端同步：離線或連線異常', 'error');
+      if (manual) showToast('目前離線或無法連線至雲端。');
+      return false;
+    }
+  }
+
+  function scheduleCloudSync() {
+    if (!cloudAvailable) return;
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+    }
+    cloudSyncTimer = setTimeout(() => {
+      cloudSyncTimer = null;
+      pushCloudState();
+    }, 800);
+  }
+
+  async function pullAndReconcileCloudState({ manual = false } = {}) {
+    if (typeof window === 'undefined' || window.location?.protocol === 'file:') {
+      cloudAvailable = false;
+      setCloudSyncStatus('雲端同步：僅本機模式');
+      return;
+    }
+    if (cloudSyncInFlight) return;
+    cloudSyncInFlight = true;
+    if (manual) cloudAvailable = true;
+
+    try {
+      const res = await fetch(CLOUD_API_URL, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+        cloudAvailable = false;
+        setCloudSyncStatus('雲端同步：僅本機模式');
+        if (manual) showToast('目前環境未啟用 Vercel Blob API，僅使用本機儲存。');
+        return;
+      }
+
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) msg = errJson.error;
+        } catch {
+          // ignore
+        }
+        setCloudSyncStatus(`雲端同步失敗（${msg}）`, 'error');
+        if (manual) showToast(`雲端同步失敗：${msg}`);
+        return;
+      }
+
+      const payload = await res.json();
+      if (!payload?.exists || !payload?.data) {
+        if (hasMeaningfulLocalData() || manual) {
+          await pushCloudState({ manual });
+        } else {
+          setCloudSyncStatus('雲端同步：已連線（尚無雲端紀錄）');
+        }
+        return;
+      }
+
+      const cloudData = payload.data;
+      const cloudTs = Date.parse(cloudData.updatedAt || '') || 0;
+      const localTs = Date.parse(state.updatedAt || '') || 0;
+      const cloudHasReal = Boolean(cloudData.appState && !cloudData.appState.isDemoData);
+
+      if (cloudTs > localTs || (!hasMeaningfulLocalData() && cloudHasReal)) {
+        if (cloudData.appState && typeof cloudData.appState === 'object') {
+          const normalized = normalizeLoadedState(cloudData.appState);
+          normalized.updatedAt = cloudData.updatedAt || new Date().toISOString();
+          state = normalized;
+          saveState({ skipCloud: true, skipTimestamp: true });
+        }
+        if (Array.isArray(cloudData.trainSets)) {
+          writeLocalTrainSets(cloudData.trainSets);
+        }
+        renderAll();
+        setCloudSyncStatus(`雲端同步：已載入最新雲端資料（${formatSyncClock(cloudData.updatedAt)}）`, 'ok');
+        if (manual) showToast('已從 Vercel Blob 同步最新資料。');
+      } else if (localTs > cloudTs) {
+        await pushCloudState({ manual });
+      } else {
+        setCloudSyncStatus(`雲端同步：已與 Vercel Blob 同步（${formatSyncClock(cloudData.updatedAt)}）`, 'ok');
+        if (manual) showToast('資料已是最新狀態。');
+      }
+    } catch {
+      setCloudSyncStatus('雲端同步：離線或無法連線', 'error');
+      if (manual) showToast('無法連線至雲端同步端點。');
+    } finally {
+      cloudSyncInFlight = false;
+    }
   }
 
   // ---------- Low-Interruption Auto-Scheduler ----------
@@ -1867,7 +2093,16 @@
     runAutoScheduleIfDue();
     setInterval(runAutoScheduleIfDue, 60000);
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') runAutoScheduleIfDue();
+      if (document.visibilityState === 'hidden') {
+        if (cloudSyncTimer) {
+          clearTimeout(cloudSyncTimer);
+          cloudSyncTimer = null;
+          pushCloudState({ keepalive: true });
+        }
+      } else if (document.visibilityState === 'visible') {
+        runAutoScheduleIfDue();
+        pullAndReconcileCloudState({ manual: false });
+      }
     });
   }
 
@@ -1885,6 +2120,7 @@
     window.BodyAutopilotBridge = {
       markTodayTrained,
       showToast,
+      scheduleCloudSync,
     };
   }
 
@@ -1893,6 +2129,7 @@
     bindEvents();
     renderAll();
     initAutoScheduler();
+    pullAndReconcileCloudState({ manual: false });
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {

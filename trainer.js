@@ -85,6 +85,9 @@
   function saveTrainSets(list) {
     try {
       localStorage.setItem(TRAIN_STORAGE_KEY, JSON.stringify(list));
+      if (typeof window !== 'undefined' && window.BodyAutopilotBridge?.scheduleCloudSync) {
+        window.BodyAutopilotBridge.scheduleCloudSync();
+      }
     } catch {
       // Ignore quota errors
     }
@@ -1454,6 +1457,7 @@
     renderMmcModule();
     renderIdlePathCanvas();
     renderTrainSets();
+    window.addEventListener('body-autopilot:cloud-synced', renderTrainSets);
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {

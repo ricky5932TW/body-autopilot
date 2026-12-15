@@ -628,6 +628,10 @@
         <section class="card" aria-labelledby="settings-data-heading">
           <h2 id="settings-data-heading">資料與匯出管理</h2>
           <p class="card-desc">可載入 21 天範例資料預覽圖表、清空紀錄或匯出備份。</p>
+          <div class="cloud-sync-bar" id="cloud-sync-bar">
+            <span class="cloud-sync-text" id="cloud-sync-status">雲端同步：檢查中…</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="sync-now-btn">立即同步</button>
+          </div>
           <div class="data-actions">
             <button type="button" class="btn btn-secondary" id="reset-demo-btn">載入 21 天範例資料</button>
             <button type="button" class="btn btn-secondary" id="export-json-btn">匯出 JSON</button>
