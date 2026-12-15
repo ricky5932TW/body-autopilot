@@ -1,0 +1,10 @@
+{
+  "name": "Body Autopilot — 個人減脂與重訓自動駕駛",
+  "short_name": "Body Autopilot",
+  "description": "無腦紀錄、定時／隨選分析、7日EMA趨勢裁判與組中即時重訓念動輔助。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#F7F8FA",
+  "background_color": "#F7F8FA"
+}

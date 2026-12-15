@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F8FA">
+  <title>Body Autopilot — 個人減脂與重訓自動駕駛</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+  <script defer src="./trainer.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Compact Mobile-First Header -->
+    <header class="top-bar">
+      <div class="top-bar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">BA</div>
+          <div class="brand-copy">
+            <h1 class="brand-title">Body Autopilot</h1>
+            <p class="brand-sub tabular-nums" id="header-cycle-label">週預算 13,300 kcal</p>
+          </div>
+        </div>
+        <div class="header-status">
+          <span class="pill pill-pending tabular-nums" id="header-pending-pill">2 筆待分析</span>
+          <span class="pill pill-engine" id="header-engine-pill">Demo 解析</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- TAB 1: 上傳 (Daily Athlete Drop Box) -->
+      <section id="panel-upload" class="tab-panel is-active" aria-label="上傳">
+        <!-- Calm Mobile-Stacked Status Strip -->
+        <section class="status-strip" aria-label="本週狀態摘要">
+          <article class="metric-card">
+            <div class="metric-head">
+              <span class="metric-label">本週剩餘熱量</span>
+              <span class="metric-tag" id="budget-status-tag">節奏穩定</span>
+            </div>
+            <div class="metric-primary tabular-nums" id="week-remaining-kcal">— kcal</div>
+            <div class="progress-track" aria-hidden="true">
+              <div class="progress-fill" id="week-kcal-bar"></div>
+            </div>
+            <p class="metric-foot tabular-nums" id="week-daily-allowance">剩餘 — 天，日均建議 — kcal</p>
+          </article>
+
+          <div class="compact-pair-grid">
+            <article class="metric-card">
+              <div class="metric-head">
+                <span class="metric-label">今日蛋白質</span>
+                <span class="metric-tag" id="protein-status-tag">進行中</span>
+              </div>
+              <div class="metric-primary-sm tabular-nums" id="today-protein-value">0 / 130 g</div>
+              <div class="progress-track" aria-hidden="true">
+                <div class="progress-fill" id="today-protein-bar"></div>
+              </div>
+              <p class="metric-foot tabular-nums" id="today-kcal-foot">今日已分析：0 kcal</p>
+            </article>
+
+            <article class="metric-card">
+              <div class="metric-head">
+                <span class="metric-label">活動保底</span>
+                <span class="metric-tag tag-muted">不抵扣食物</span>
+              </div>
+              <div class="metric-primary-sm tabular-nums" id="weekly-training-count">重訓 0 / 3 次</div>
+              <div class="baseline-controls">
+                <button type="button" class="toggle-chip" id="toggle-today-training" aria-pressed="false">
+                  今日有重訓
+                </button>
+                <button type="button" class="toggle-chip" id="toggle-today-steps" aria-pressed="false">
+                  步數達標
+                </button>
+              </div>
+              <p class="metric-foot tabular-nums" id="weekly-steps-count">步數：0 / 7 天</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- 5-Second Raw Drop Box -->
+        <section class="card" aria-labelledby="drop-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="drop-heading">5 秒無腦丟進來</h2>
+              <p class="card-desc">今天只當選手，先丟進來就好，熱量與趨勢之後再算。</p>
+            </div>
+            <span class="date-chip tabular-nums" id="today-date-label">今天</span>
+          </div>
+
+          <form id="raw-drop-form" class="drop-form">
+            <label for="raw-text-input" class="sr-only">輸入今天吃的東西、體重或運動紀錄</label>
+            <textarea
+              id="raw-text-input"
+              rows="3"
+              placeholder="隨便打：體重 75.4，雞腿便當飯吃一半、茶葉蛋兩顆、無糖拿鐵"
+            ></textarea>
+
+            <div class="chip-row" aria-label="快速範例">
+              <button type="button" class="example-chip" data-example="中午雞腿便當飯吃一半、茶葉蛋兩顆、無糖拿鐵">便當＋拿鐵</button>
+              <button type="button" class="example-chip" data-example="7-11 舒肥雞胸肉、地瓜一條、無糖豆漿">超商減脂餐</button>
+              <button type="button" class="example-chip" data-example="體重 75.3，晚餐石頭火鍋牛肉盤、菜盤、冬粉，今天有重訓">聚餐火鍋＋體重</button>
+            </div>
+
+            <div class="quick-meta-grid">
+              <div class="field-group">
+                <label for="quick-weight-input">快速體重 (kg)</label>
+                <input id="quick-weight-input" type="number" step="0.1" min="35" max="200" placeholder="75.4">
+              </div>
+              <div class="field-group">
+                <label for="raw-photo-input">隨手拍食物／體重計</label>
+                <input id="raw-photo-input" type="file" accept="image/*" capture="environment">
+              </div>
+            </div>
+
+            <div id="photo-preview-box" class="photo-preview-box" hidden>
+              <img id="photo-preview-img" alt="待上傳照片縮圖">
+              <div class="photo-preview-meta">
+                <span id="photo-preview-name">photo.jpg</span>
+                <button type="button" class="btn-text-danger" id="clear-photo-btn">移除照片</button>
+              </div>
+            </div>
+
+            <div class="drop-actions">
+              <button type="submit" class="btn btn-primary btn-block" id="save-raw-btn">
+                無腦存起來（先不分析）
+              </button>
+              <button type="button" class="btn btn-secondary btn-block" id="save-and-analyze-btn">
+                存起來並立即分析
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Pending Queue -->
+        <section class="card" aria-labelledby="inbox-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="inbox-heading">待分析佇列 <span class="count-pill tabular-nums" id="inbox-count-pill">0</span></h2>
+              <p class="card-desc" id="schedule-status-text">排程：每週日 21:00</p>
+            </div>
+            <button type="button" class="btn btn-accent btn-sm" id="analyze-all-btn">
+              現在分析全部
+            </button>
+          </div>
+          <ul id="pending-list" class="pending-list" aria-live="polite"></ul>
+          <p id="pending-empty-msg" class="empty-state" hidden>
+            目前沒有待分析紀錄。平常想到就丟進來，排程時間到或你有空再一次分析即可。
+          </p>
+        </section>
+
+        <!-- Analyzed Today Entries -->
+        <section class="card" aria-labelledby="today-log-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="today-log-heading">今日已入帳項目</h2>
+              <p class="card-desc">分析完的拆解明細</p>
+            </div>
+          </div>
+          <ul id="today-entries-list" class="entry-list"></ul>
+          <p id="today-entries-empty" class="empty-state" hidden>
+            今天還沒有已分析的飲食項目。
+          </p>
+        </section>
+      </section>
+
+      <!-- TAB 2: 重訓儀 (3 Dedicated Tools: 軌跡量測 / 肌肉念動 / 動作節拍) -->
+      <section id="panel-train" class="tab-panel" aria-label="重訓儀" hidden>
+        <!-- Shared Exercise Picker & 3-Tool Sub-Navigation -->
+        <section class="card train-header-card" aria-label="訓練動作與儀器切換">
+          <div class="field-group">
+            <label for="train-exercise">目前訓練動作（連動以下三組儀器）</label>
+            <select id="train-exercise">
+              <option value="db_bench">啞鈴臥推（胸大肌主導 · 3-1-1-0）</option>
+              <option value="barbell_squat">槓鈴深蹲（股四頭／臀 · 3-1-1-0）</option>
+              <option value="rdl">羅馬尼亞硬舉 RDL（腿後／臀 · 3-1-1-1）</option>
+              <option value="db_row">單臂啞鈴划船（背闊肌 · 2-0-1-2）</option>
+              <option value="lat_raise">啞鈴側平舉（中束三角 · 3-0-1-1）</option>
+            </select>
+          </div>
+
+          <div class="subtab-bar" role="tablist" aria-label="重訓儀三大功能">
+            <button type="button" class="subtab-btn is-active" data-train-sub="path" role="tab" aria-selected="true">
+              1. 軌跡量測
+            </button>
+            <button type="button" class="subtab-btn" data-train-sub="mmc" role="tab" aria-selected="false">
+              2. 肌肉念動
+            </button>
+            <button type="button" class="subtab-btn" data-train-sub="tempo" role="tab" aria-selected="false">
+              3. 動作節拍
+            </button>
+          </div>
+        </section>
+
+        <!-- SUB-PANEL 1: 自由重量軌跡量測儀 -->
+        <section id="train-sub-path" class="card train-subpanel" aria-labelledby="barpath-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="barpath-heading">自由重量軌跡量測儀</h2>
+              <p class="card-desc">監測槓鈴／啞鈴上下移動的水平偏移，檢查是否歪斜借力</p>
+            </div>
+            <div class="mode-pills" role="group" aria-label="軌跡量測模式">
+              <button type="button" class="range-btn is-active" id="mode-sim-btn">模擬／觸控</button>
+              <button type="button" class="range-btn" id="mode-cam-btn">手機鏡頭</button>
+            </div>
+          </div>
+
+          <div id="cam-controls" class="cam-controls" hidden>
+            <p class="card-desc" id="cam-status-text">
+              開啟後置鏡頭架在側面，點擊畫面中槓鈴端蓋或貼紙顏色即可自動鎖定追蹤。
+            </p>
+            <div class="drop-actions">
+              <button type="button" class="btn btn-accent btn-sm" id="cam-start-btn">開啟鏡頭追蹤</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cam-stop-btn" disabled>停止鏡頭</button>
+            </div>
+          </div>
+
+          <div class="canvas-shell">
+            <canvas id="barpath-canvas" width="380" height="250" aria-label="自由重量軌跡畫布"></canvas>
+            <video id="cam-video" playsinline muted hidden></video>
+          </div>
+          <p class="canvas-hint" id="canvas-hint-text">
+            可用滑鼠或手指直接在畫布上下拖曳模擬動作，或直接點擊下方預設測試軌跡：
+          </p>
+
+          <div class="chip-row">
+            <button type="button" class="example-chip" id="sim-ideal-btn">模擬理想垂直軌跡</button>
+            <button type="button" class="example-chip" id="sim-drift-btn">模擬重心偏移軌跡</button>
+            <button type="button" class="example-chip" id="clear-path-btn">清除軌跡</button>
+          </div>
+
+          <div class="judge-kpi-grid tabular-nums">
+            <div class="kpi-box">
+              <span class="kpi-label">軌跡穩定度</span>
+              <strong class="kpi-value" id="path-stability-val">— / 100</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">最大水平偏移</span>
+              <strong class="kpi-value" id="path-drift-val">— px</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">垂直行程</span>
+              <strong class="kpi-value" id="path-rom-val">— px</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">軌跡耗時</span>
+              <strong class="kpi-value" id="path-duration-val">— s</strong>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-secondary btn-block" id="save-set-btn">儲存本組軌跡紀錄</button>
+        </section>
+
+        <!-- SUB-PANEL 2: 即時肌肉念動協助（鏡頭骨架 + 慣性耳機雙模式） -->
+        <section id="train-sub-mmc" class="card train-subpanel" aria-labelledby="mmc-heading" hidden>
+          <div class="card-head">
+            <div>
+              <h2 id="mmc-heading">即時肌肉念動協助（組中介入）</h2>
+              <p class="card-desc">免看螢幕：靠鏡頭骨架或慣性感測，代償與掉速當下耳機即時糾正</p>
+            </div>
+            <div class="mode-pills" role="group" aria-label="念動偵測模式">
+              <button type="button" class="range-btn is-active" id="mmc-mode-pose-btn">A. 鏡頭骨架</button>
+              <button type="button" class="range-btn" id="mmc-mode-motion-btn">B. 慣性耳機</button>
+            </div>
+          </div>
+
+          <div class="mmc-audio-row" role="group" aria-label="耳機即時回饋設定">
+            <button type="button" class="toggle-chip" id="mmc-toggle-voice" aria-pressed="true">耳機語音打斷</button>
+            <button type="button" class="toggle-chip" id="mmc-toggle-sonify" aria-pressed="true">張力音高回饋</button>
+            <button type="button" class="toggle-chip" id="mmc-toggle-stereo" aria-pressed="true">左右耳方位提示</button>
+          </div>
+
+          <div id="mmc-live-banner" class="mmc-live-banner" data-state="idle">
+            <div class="mmc-live-top">
+              <span class="mmc-live-badge" id="mmc-live-badge">待機中</span>
+              <span class="mmc-live-sub" id="mmc-live-sub">平時安靜不吵人，偵測到代償或掉速才介入</span>
+            </div>
+            <strong class="mmc-live-cue" id="mmc-live-cue">按下啟動鏡頭或模擬測試開始組中監控</strong>
+          </div>
+
+          <div class="mmc-kpi-strip tabular-nums">
+            <div class="kpi-box">
+              <span class="kpi-label">次數</span>
+              <strong class="kpi-value" id="mmc-kpi-reps">0 下</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">代償介入</span>
+              <strong class="kpi-value" id="mmc-kpi-alerts">0 次</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label" id="mmc-kpi-metric-label">即時指標</span>
+              <strong class="kpi-value" id="mmc-kpi-metric">—</strong>
+            </div>
+          </div>
+
+          <!-- Mode A: 鏡頭即時姿態骨架 (MediaPipe Pose + Simulator) -->
+          <div id="mmc-pose-panel" class="mmc-mode-panel">
+            <p class="canvas-hint" id="mmc-pose-watch-text">
+              盯緊：手肘外展角（防前三角／斜方代償）＋ 左右對稱 · 代償即語音打斷
+            </p>
+            <div class="canvas-shell">
+              <canvas id="mmc-pose-canvas" class="mmc-pose-canvas" width="380" height="240" aria-label="即時姿態骨架分析畫面"></canvas>
+              <video id="mmc-pose-video" playsinline muted hidden></video>
+            </div>
+            <div class="drop-actions">
+              <button type="button" class="btn btn-accent btn-sm" id="mmc-pose-start-btn">開啟鏡頭骨架</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="mmc-pose-stop-btn" disabled>停止</button>
+              <button type="button" class="example-chip" id="mmc-pose-sim-btn">模擬：正常→代償→力竭</button>
+              <button type="button" class="example-chip" id="mmc-pose-sim-stop-btn" hidden>停止模擬</button>
+            </div>
+          </div>
+
+          <!-- Mode B: 慣性感測 ＋ 動態轉折耳機引導 -->
+          <div id="mmc-motion-panel" class="mmc-mode-panel" hidden>
+            <p class="canvas-hint" id="mmc-motion-status-text">
+              免架鏡頭：手機放臂帶／胸口／器材，感測離心速度、轉折踩點與力竭掉速
+            </p>
+            <div class="canvas-shell">
+              <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="160" aria-label="慣性速度與離心控制即時波形"></canvas>
+            </div>
+            <div class="drop-actions">
+              <button type="button" class="btn btn-accent btn-sm" id="mmc-motion-start-btn">啟動慣性感測</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="mmc-motion-stop-btn" disabled>停止感測</button>
+            </div>
+            <div class="chip-row">
+              <button type="button" class="example-chip" id="mmc-motion-sim-ok-btn">模擬受控組（含力竭）</button>
+              <button type="button" class="example-chip" id="mmc-motion-sim-fast-btn">模擬離心失控</button>
+            </div>
+          </div>
+
+          <div class="mmc-log-section">
+            <div class="mmc-section-title">即時介入紀錄（組中語音／聲學觸發）</div>
+            <ul id="mmc-event-log" class="entry-list mmc-event-log" aria-live="polite"></ul>
+            <p id="mmc-event-empty" class="empty-state">
+              開始後，平常安靜不打擾；偵測到代償、放太快或進入力竭段會即時語音介入並記在這裡。
+            </p>
+          </div>
+
+          <button type="button" class="btn btn-secondary btn-block" id="save-mmc-btn">儲存本組即時念動紀錄</button>
+        </section>
+
+        <!-- SUB-PANEL 3: 動作節拍器與組間休息 -->
+        <section id="train-sub-tempo" class="card train-subpanel" aria-labelledby="metronome-heading" hidden>
+          <div class="card-head">
+            <div>
+              <h2 id="metronome-heading">動作節拍器（4-Phase Tempo）</h2>
+              <p class="card-desc">控制離心、停頓與向心節奏，不靠慣性甩重量</p>
+            </div>
+            <span class="pill pill-sage tabular-nums" id="train-tut-pill">TUT 0s</span>
+          </div>
+
+          <div class="tempo-grid-4">
+            <div class="field-group">
+              <label for="tempo-ecc">離心 (s)</label>
+              <input id="tempo-ecc" type="number" min="1" max="8" value="3">
+            </div>
+            <div class="field-group">
+              <label for="tempo-bot">底停 (s)</label>
+              <input id="tempo-bot" type="number" min="0" max="5" value="1">
+            </div>
+            <div class="field-group">
+              <label for="tempo-con">向心 (s)</label>
+              <input id="tempo-con" type="number" min="1" max="6" value="1">
+            </div>
+            <div class="field-group">
+              <label for="tempo-top">頂停 (s)</label>
+              <input id="tempo-top" type="number" min="0" max="5" value="0">
+            </div>
+          </div>
+
+          <div class="tempo-options-row">
+            <div class="field-group compact-reps">
+              <label for="tempo-target-reps">目標次數</label>
+              <input id="tempo-target-reps" type="number" min="1" max="30" value="10">
+            </div>
+            <div class="toggle-group">
+              <button type="button" class="toggle-chip" id="toggle-beep-sound" aria-pressed="true">節拍音效</button>
+              <button type="button" class="toggle-chip" id="toggle-voice-cue" aria-pressed="false">中文語音提示</button>
+            </div>
+          </div>
+
+          <div class="metronome-stage" id="metronome-stage" data-phase="idle">
+            <div class="stage-top">
+              <span class="phase-label" id="metro-phase-label">準備就緒</span>
+              <span class="rep-counter tabular-nums" id="metro-rep-counter">第 0 / 10 下</span>
+            </div>
+            <div class="phase-countdown tabular-nums" id="metro-countdown">3.0s</div>
+            <div class="progress-track stage-track" aria-hidden="true">
+              <div class="progress-fill" id="metro-progress-fill"></div>
+            </div>
+            <p class="phase-subcue" id="metro-subcue">按下開始後會有 3 秒預備倒數讓你擺好姿勢</p>
+          </div>
+
+          <div class="drop-actions">
+            <button type="button" class="btn btn-primary" id="metro-start-btn">開始節拍</button>
+            <button type="button" class="btn btn-secondary" id="metro-pause-btn" disabled>暫停</button>
+            <button type="button" class="btn btn-secondary" id="metro-reset-btn">重設</button>
+          </div>
+
+          <div class="rest-bar">
+            <span class="rest-label tabular-nums" id="rest-timer-label">組間休息：尚未計時</span>
+            <div class="rest-btns">
+              <button type="button" class="example-chip rest-preset" data-sec="60">60s</button>
+              <button type="button" class="example-chip rest-preset" data-sec="90">90s</button>
+              <button type="button" class="example-chip rest-preset" data-sec="120">120s</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Shared Session Sync & Log -->
+        <section class="card" aria-labelledby="train-log-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="train-log-heading">今日訓練組數紀錄</h2>
+              <p class="card-desc">軌跡量測與肌肉念動紀錄都會彙整在這裡</p>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary btn-block" id="sync-trained-btn">完成本次重訓（同步至今日保底）</button>
+          <div class="history-section">
+            <ul id="train-sets-list" class="history-list"></ul>
+            <p id="train-sets-empty" class="empty-state">尚未儲存訓練組數。</p>
+          </div>
+        </section>
+      </section>
+
+      <!-- TAB 3: 趨勢與分析 -->
+      <section id="panel-trends" class="tab-panel" aria-label="趨勢與分析" hidden>
+        <div class="trends-toolbar">
+          <div>
+            <h2>隨時間紀錄的體態趨勢</h2>
+            <p class="card-desc">看 7 日移動平均線，不被單日水腫數字影響。</p>
+          </div>
+          <div class="range-switcher" role="group" aria-label="圖表時間區間">
+            <button type="button" class="range-btn" data-range="7">7 天</button>
+            <button type="button" class="range-btn is-active" data-range="14">14 天</button>
+            <button type="button" class="range-btn" data-range="21">21 天</button>
+            <button type="button" class="range-btn" data-range="all">全部</button>
+          </div>
+        </div>
+
+        <section class="card chart-card" aria-labelledby="chart-weight-title">
+          <div class="chart-head">
+            <div>
+              <h3 id="chart-weight-title">體重與 7 日 EMA 趨勢</h3>
+              <p class="chart-sub">淺點為每日實測體重，深綠線為平滑真實趨勢</p>
+            </div>
+            <div class="chart-readout tabular-nums" id="chart-weight-readout">點擊圖表查看單日數據</div>
+          </div>
+          <div class="svg-wrap">
+            <svg id="chart-weight-svg" viewBox="0 0 720 240" role="img" aria-label="體重與 7 日趨勢折線圖"></svg>
+          </div>
+        </section>
+
+        <section class="card chart-card" aria-labelledby="chart-kcal-title">
+          <div class="chart-head">
+            <div>
+              <h3 id="chart-kcal-title">每日攝取熱量 vs 日均預算</h3>
+              <p class="chart-sub">虛線為日均基準，超標日系統自動在剩餘天數均攤</p>
+            </div>
+            <div class="chart-readout tabular-nums" id="chart-kcal-readout">—</div>
+          </div>
+          <div class="svg-wrap">
+            <svg id="chart-kcal-svg" viewBox="0 0 540 210" role="img" aria-label="每日熱量柱狀圖"></svg>
+          </div>
+        </section>
+
+        <section class="card chart-card" aria-labelledby="chart-protein-title">
+          <div class="chart-head">
+            <div>
+              <h3 id="chart-protein-title">每日蛋白質達標紀錄</h3>
+              <p class="chart-sub">虛線為每日蛋白質下限</p>
+            </div>
+            <div class="chart-readout tabular-nums" id="chart-protein-readout">—</div>
+          </div>
+          <div class="svg-wrap">
+            <svg id="chart-protein-svg" viewBox="0 0 540 210" role="img" aria-label="每日蛋白質柱狀圖"></svg>
+          </div>
+        </section>
+
+        <section class="card judge-card" aria-labelledby="judge-heading">
+          <div class="card-head">
+            <div>
+              <h2 id="judge-heading">純數據週評審 &amp; TDEE 校準</h2>
+              <p class="card-desc">用趨勢變化回推真實消耗，取代照鏡子自我懷疑。</p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="run-judge-btn">
+              執行分析 &amp; 週評審
+            </button>
+          </div>
+
+          <div class="judge-kpi-grid tabular-nums">
+            <div class="kpi-box">
+              <span class="kpi-label">7 日趨勢變化</span>
+              <strong class="kpi-value" id="judge-trend-delta">—</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">近 7 日平均攝取</span>
+              <strong class="kpi-value" id="judge-avg-intake">—</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">推算真實 TDEE</span>
+              <strong class="kpi-value" id="judge-tdee">—</strong>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">蛋白 &amp; 重訓保底</span>
+              <strong class="kpi-value" id="judge-compliance">—</strong>
+            </div>
+          </div>
+
+          <div id="latest-verdict-box" class="verdict-box">
+            <div class="verdict-header">
+              <span class="pill pill-sage" id="verdict-badge">最新週評審</span>
+              <span class="verdict-time tabular-nums" id="verdict-timestamp">—</span>
+            </div>
+            <p class="verdict-text" id="verdict-summary">—</p>
+            <div class="verdict-apply-row">
+              <span class="tabular-nums" id="verdict-recommendation">建議下週預算：— kcal</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="apply-budget-btn">
+                一鍵套用下週預算
+              </button>
+            </div>
+          </div>
+
+          <div class="history-section">
+            <h3>歷史分析紀錄（Timeline）</h3>
+            <ul id="analysis-history-list" class="history-list"></ul>
+          </div>
+        </section>
+      </section>
+
+      <!-- TAB 4: 設定 (Single-Source Settings) -->
+      <section id="panel-settings" class="tab-panel" aria-label="設定" hidden>
+        <section class="card" aria-labelledby="settings-targets-heading">
+          <h2 id="settings-targets-heading">個人目標、保底與定時分析排程</h2>
+          <p class="card-desc">所有目標設定集中在這裡管理，修改後即時反映在主畫面與圖表基準線。</p>
+
+          <form id="targets-form" class="settings-form">
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label for="set-height">身高 (cm)</label>
+                <input id="set-height" type="number" min="130" max="220" step="1">
+              </div>
+              <div class="field-group">
+                <label for="set-loss-rate">目標週減重 (kg/週)</label>
+                <input id="set-loss-rate" type="number" min="0.1" max="1.0" step="0.1">
+              </div>
+              <div class="field-group">
+                <label for="set-weekly-kcal">週總熱量預算 (kcal)</label>
+                <input id="set-weekly-kcal" type="number" min="8400" max="25000" step="50">
+              </div>
+              <div class="field-group">
+                <label for="set-protein-floor">每日蛋白質下限 (g)</label>
+                <input id="set-protein-floor" type="number" min="60" max="260" step="5">
+              </div>
+              <div class="field-group">
+                <label for="set-training-target">每週重訓保底次數</label>
+                <input id="set-training-target" type="number" min="0" max="7" step="1">
+              </div>
+              <div class="field-group">
+                <label for="set-step-target">每日步數保底</label>
+                <input id="set-step-target" type="number" min="2000" max="20000" step="500">
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="set-schedule-cadence">定時分析排程週期</label>
+              <select id="set-schedule-cadence">
+                <option value="weekly_sun">每週日 21:00 自動執行週評審（推薦）</option>
+                <option value="every_3_days">每 3 天整批整理一次待分析紀錄</option>
+                <option value="manual_only">僅手動觸發（完全由我決定何時分析）</option>
+              </select>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-block">儲存目標與排程</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="settings-ai-heading">
+          <h2 id="settings-ai-heading">AI 雙相容引擎設定</h2>
+          <p class="card-desc">
+            Demo 預設使用內建台灣外食字典免 Key 運行；切換成 Gemini 或 OpenAI-Compatible 後即發送真實請求。Key 僅存於本機瀏覽器。
+          </p>
+
+          <form id="ai-form" class="settings-form">
+            <div class="field-group">
+              <label for="set-ai-provider">解析與評審引擎</label>
+              <select id="set-ai-provider">
+                <option value="demo">Demo 本機台灣食物解析（免 API Key）</option>
+                <option value="gemini">Google Gemini API（支援文字與食物照片）</option>
+                <option value="openai">OpenAI-Compatible 端點（Local Router / Ollama / OpenAI）</option>
+              </select>
+            </div>
+
+            <div class="field-group" id="ai-baseurl-group">
+              <label for="set-ai-baseurl">Endpoint Base URL</label>
+              <input id="set-ai-baseurl" type="url" placeholder="http://127.0.0.1:8080/v1">
+            </div>
+
+            <div class="form-grid-2" id="ai-model-row">
+              <div class="field-group">
+                <label for="set-ai-model">Model 名稱</label>
+                <input id="set-ai-model" type="text" placeholder="gemini-2.5-flash">
+              </div>
+              <div class="field-group">
+                <label for="set-ai-temp">Temperature (<span id="temp-display" class="tabular-nums">0.2</span>)</label>
+                <input id="set-ai-temp" type="range" min="0" max="1" step="0.1" value="0.2">
+              </div>
+            </div>
+
+            <div class="field-group" id="ai-key-group">
+              <label for="set-ai-key">API Key（選填，依端點需求）</label>
+              <input id="set-ai-key" type="password" autocomplete="off" placeholder="貼上 API Key（只存在 localStorage）">
+            </div>
+
+            <div class="preview-box">
+              <div class="preview-title">有效請求參數預覽（無任何隱藏覆寫）</div>
+              <pre id="effective-params-preview" class="code-preview"></pre>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary btn-block">儲存 AI 設定</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="settings-data-heading">
+          <h2 id="settings-data-heading">Demo 資料與匯出管理</h2>
+          <p class="card-desc">可隨時重置回 21 天示範數據、清空成空白帳戶或匯出備份。</p>
+          <div class="data-actions">
+            <button type="button" class="btn btn-secondary" id="reset-demo-btn">重置 21 天 Demo</button>
+            <button type="button" class="btn btn-secondary" id="export-json-btn">匯出 JSON</button>
+            <label class="btn btn-secondary file-btn">
+              匯入 JSON
+              <input type="file" id="import-json-input" accept="application/json" hidden>
+            </label>
+            <button type="button" class="btn btn-danger-outline" id="open-clear-dialog-btn">清空資料</button>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <!-- Unified Mobile-First Bottom Tab Bar -->
+    <nav class="bottom-nav" aria-label="主導覽">
+      <button type="button" class="bottom-tab is-active" data-tab="upload" aria-controls="panel-upload" aria-selected="true">
+        <span class="tab-label">上傳</span>
+        <span class="nav-badge" id="nav-pending-count">2</span>
+      </button>
+      <button type="button" class="bottom-tab" data-tab="train" aria-controls="panel-train" aria-selected="false">
+        <span class="tab-label">重訓儀</span>
+      </button>
+      <button type="button" class="bottom-tab" data-tab="trends" aria-controls="panel-trends" aria-selected="false">
+        <span class="tab-label">趨勢</span>
+      </button>
+      <button type="button" class="bottom-tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false">
+        <span class="tab-label">設定</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Native Confirmation Dialog -->
+  <dialog id="confirm-clear-dialog" class="confirm-dialog" aria-labelledby="dialog-title">
+    <h3 id="dialog-title">確定清空所有紀錄並從零開始？</h3>
+    <p>這會清除目前的 21 天示範資料與待分析佇列（目標與 AI 設定會保留）。建議先匯出 JSON 備份。</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-secondary" id="cancel-clear-btn">取消</button>
+      <button type="button" class="btn btn-danger" id="confirm-clear-btn">確定清空</button>
+    </div>
+  </dialog>
+
+  <!-- Non-intrusive Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
