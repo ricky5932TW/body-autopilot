@@ -8,12 +8,8 @@
       name: '啞鈴臥推',
       tempo: [3, 1, 1, 0],
       targetMuscle: '胸大肌',
-      trapMuscle: '前三角肌／上斜方肌',
-      watchLabel: '手肘外展角（＞75° 防前三角代償）＋ 左右對稱 · 代償即語音打斷',
-      compInterruptVoice: '收肘',
       turnaroundVoice: '夾胸推',
       fatigueVoice: '力竭區，穩住發力',
-      compMetricName: '手肘角',
       phaseCues: {
         eccentric: '下放控制，感受胸肌拉長張力',
         bottom: '底部穩定停頓，不要借力彈起',
@@ -25,12 +21,8 @@
       name: '槓鈴深蹲',
       tempo: [3, 1, 1, 0],
       targetMuscle: '股四頭肌／臀大肌',
-      trapMuscle: '下背豎脊肌',
-      watchLabel: '膝距／踝距比（防膝內夾）＋ 下蹲控速 · 代償即語音打斷',
-      compInterruptVoice: '膝外推',
       turnaroundVoice: '臀腿同推',
       fatigueVoice: '力竭區，撐住核心',
-      compMetricName: '膝距比',
       phaseCues: {
         eccentric: '吸氣撐住腹壓，穩定下蹲',
         bottom: '髖低於膝停穩，膝蓋對齊腳尖',
@@ -42,12 +34,8 @@
       name: '羅馬尼亞硬舉 RDL',
       tempo: [3, 1, 1, 1],
       targetMuscle: '膕繩肌（腿後側）／臀大肌',
-      trapMuscle: '下背腰椎段',
-      watchLabel: '負重貼腿距離 ＋ 背角穩定（防圓背代償）· 代償即語音打斷',
-      compInterruptVoice: '鎖腰貼腿',
       turnaroundVoice: '夾臀站起',
       fatigueVoice: '力竭區，脊椎鎖緊',
-      compMetricName: '離腿偏',
       phaseCues: {
         eccentric: '臀部後推，感受腿後側拉緊',
         bottom: '脊椎中立停 1 秒，不圓背',
@@ -59,34 +47,26 @@
       name: '單臂啞鈴划船',
       tempo: [2, 0, 1, 2],
       targetMuscle: '背闊肌',
-      trapMuscle: '二頭肌／上斜方肌',
-      watchLabel: '肩線垂直晃動幅度（防甩軀幹借力）· 代償即語音打斷',
-      compInterruptVoice: '穩住軀幹',
       turnaroundVoice: '夾背一秒',
       fatigueVoice: '力竭區，肘帶向腰',
-      compMetricName: '軀幹晃',
       phaseCues: {
         eccentric: '肩胛慢慢向前下放伸展背闊',
         bottom: '底部不完全鬆掉',
         concentric: '手肘往腰際口袋帶起',
-        top: '背肌頂峰擠壓 2 秒！',
+        top: '背肌頂峰擠壓 2 秒',
       },
     },
     lat_raise: {
       name: '啞鈴側平舉',
       tempo: [3, 0, 1, 1],
       targetMuscle: '中束三角肌',
-      trapMuscle: '上斜方肌',
-      watchLabel: '肩耳距（防聳肩代償）＋ 左右肩高度對稱 · 代償即語音打斷',
-      compInterruptVoice: '壓肩',
       turnaroundVoice: '頂停一秒',
       fatigueVoice: '力竭區，推向兩側',
-      compMetricName: '肩耳比',
       phaseCues: {
         eccentric: '慢放抗衡重力，勿直接甩落',
         bottom: '保留微幅張力不完全垂到底',
         concentric: '手肘領先往兩側推開',
-        top: '與肩同高停頓 1 秒感受中束灼熱',
+        top: '與肩同高停頓 1 秒',
       },
     },
   };
@@ -112,6 +92,7 @@
 
   let audioCtx = null;
   function ensureAudioCtx() {
+    if (typeof window === 'undefined') return null;
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return null;
     if (!audioCtx) audioCtx = new Ctx();
@@ -119,7 +100,7 @@
     return audioCtx;
   }
 
-  function playStereoTone(freq, durationSec, pan = 0, type = 'sine', volume = 0.14) {
+  function playTone(freq, durationSec, type = 'sine', volume = 0.14) {
     try {
       const ctx = ensureAudioCtx();
       if (!ctx) return;
@@ -129,31 +110,18 @@
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(volume, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
-
-      if (typeof ctx.createStereoPanner === 'function' && pan !== 0) {
-        const panner = ctx.createStereoPanner();
-        panner.pan.value = Math.max(-1, Math.min(1, pan));
-        osc.connect(gain);
-        gain.connect(panner);
-        panner.connect(ctx.destination);
-      } else {
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-      }
+      osc.connect(gain);
+      gain.connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + durationSec);
     } catch {
-      // Defensively ignore audio errors in restricted contexts
+      // Ignore audio errors in restricted contexts
     }
-  }
-
-  function playTone(freq, durationSec, type = 'sine', volume = 0.14) {
-    playStereoTone(freq, durationSec, 0, type, volume);
   }
 
   function speakZh(text) {
     try {
-      if (!('speechSynthesis' in window)) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'zh-TW';
@@ -165,7 +133,7 @@
   }
 
   function toast(msg) {
-    if (window.BodyAutopilotBridge?.showToast) {
+    if (typeof window !== 'undefined' && window.BodyAutopilotBridge?.showToast) {
       window.BodyAutopilotBridge.showToast(msg);
     }
   }
@@ -175,9 +143,13 @@
     return EXERCISE_PRESETS[key] || EXERCISE_PRESETS.db_bench;
   }
 
+  function clamp(v, min, max) {
+    return v < min ? min : v > max ? max : v;
+  }
+
   // ---------- Sub-Tab Navigation ----------
   function switchTrainSubTab(subName) {
-    if (subName !== 'mmc') stopAllMmcRealtime();
+    if (subName !== 'mmc') stopMotionTracking();
     const panels = {
       path: document.getElementById('train-sub-path'),
       mmc: document.getElementById('train-sub-mmc'),
@@ -194,61 +166,331 @@
     });
   }
 
-  // ---------- Module 2: Real-Time Mind-Muscle Coach (Mode A Pose + Mode B Motion) ----------
-  const POSE_CONNECTIONS = [
-    [7, 11], [8, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
-    [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
-  ];
+  // ---------- Module 2: Pure-Accelerometer Adaptive Motion Engine ----------
+  const MOTION_BUF_MAX = 240;
+
+  function createInertialState() {
+    return {
+      // Timing & Gravity HPF
+      tPrev: null,
+      g: [0, 0, 0],
+      gInit: false,
+
+      // Dominant Axis (Oja's Rule) & Filtered Signal
+      u: [0, 1, 0],
+      aDom: 0,
+      aDomPrev: 0,
+      jerk: 0,
+
+      // Adaptive Noise Floor & Hysteresis/Shock Thresholds
+      muNoise: 0,
+      madNoise: 0.08,
+      sigmaNoise: 0.10,
+      aRef: 1.5,
+      eRef: 1.5,
+      jRef: 12.0,
+      tEnter: 0.45,
+      tExit: 0.22,
+      tShockA: 2.33,
+      tShockJ: 19.8,
+
+      // Rep & Fatigue State Machine
+      phase: 'IDLE', // 'IDLE' | 'CONCENTRIC' | 'ECCENTRIC'
+      repSign: null,
+      pendingSign: 1,
+      repCount: 0,
+      repStartT: 0,
+      enterHold: 0,
+      exitHold: 0,
+      peakPos: 0,
+      peakNeg: 0,
+      peakJerkNeg: 0,
+      shockFlagged: false,
+      repPeaks: [],
+      basePeak: null,
+      fatigueStreak: 0,
+      fatigueRatio: 0,
+      lastAlertT: -Infinity,
+      lastTurnaroundT: -Infinity,
+
+      // Canvas Auto-Range & Buffer
+      smoothMaxAbs: 1.0,
+      range: 1.25,
+      buf: [], // { aDom, shock }
+    };
+  }
+
+  function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec) {
+    const dt = s.tPrev === null ? 0.02 : clamp(nowSec - s.tPrev, 0.005, 0.05);
+    s.tPrev = nowSec;
+
+    let ax = axIn;
+    let ay = ayIn;
+    let az = azIn;
+
+    if (!hasLinearAcc) {
+      if (!s.gInit) {
+        s.g = [axIn, ayIn, azIn];
+        s.gInit = true;
+        ax = 0;
+        ay = 0;
+        az = 0;
+      } else {
+        const alphaG = dt / (0.6 + dt);
+        s.g[0] = (1 - alphaG) * s.g[0] + alphaG * axIn;
+        s.g[1] = (1 - alphaG) * s.g[1] + alphaG * ayIn;
+        s.g[2] = (1 - alphaG) * s.g[2] + alphaG * azIn;
+        ax = axIn - s.g[0];
+        ay = ayIn - s.g[1];
+        az = azIn - s.g[2];
+      }
+    }
+
+    // 2. Oja's Rule Dominant Axis Projection
+    const mag = Math.hypot(ax, ay, az);
+    const y = ax * s.u[0] + ay * s.u[1] + az * s.u[2];
+    if (mag > 3 * s.sigmaNoise) {
+      const etaEff = (1.5 * dt) / (1 + mag * mag);
+      const ux = s.u[0] + etaEff * y * (ax - y * s.u[0]);
+      const uy = s.u[1] + etaEff * y * (ay - y * s.u[1]);
+      const uz = s.u[2] + etaEff * y * (az - y * s.u[2]);
+      const uNorm = Math.hypot(ux, uy, uz);
+      if (uNorm > 1e-6) {
+        s.u[0] = ux / uNorm;
+        s.u[1] = uy / uNorm;
+        s.u[2] = uz / uNorm;
+      }
+    }
+
+    // 7 Hz LPF on dominant linear acceleration + 0.04s LPF on jerk
+    const tauLp = 1 / (2 * Math.PI * 7);
+    const alphaLp = dt / (tauLp + dt);
+    s.aDomPrev = s.aDom;
+    s.aDom = (1 - alphaLp) * s.aDom + alphaLp * y;
+
+    const alphaJ = dt / (0.04 + dt);
+    const rawJerk = (s.aDom - s.aDomPrev) / dt;
+    s.jerk = (1 - alphaJ) * s.jerk + alphaJ * rawJerk;
+
+    // 3. Adaptive Noise Floor & Thresholds
+    if (s.phase === 'IDLE' && Math.abs(s.aDom) < Math.max(0.6, 4 * s.sigmaNoise)) {
+      const alphaN = dt / (2.0 + dt);
+      s.muNoise = (1 - alphaN) * s.muNoise + alphaN * s.aDom;
+      s.madNoise = (1 - alphaN) * s.madNoise + alphaN * Math.abs(s.aDom - s.muNoise);
+      s.sigmaNoise = clamp(1.253 * s.madNoise, 0.04, 0.50);
+    }
+
+    s.tEnter = Math.max(4.5 * s.sigmaNoise, 0.28 * s.aRef);
+    s.tExit = Math.max(2.2 * s.sigmaNoise, 0.12 * s.aRef);
+    s.tShockA = Math.max(6.0 * s.sigmaNoise, 1.55 * s.eRef);
+    s.tShockJ = Math.max(18.0, 1.65 * s.jRef);
+
+    // 4. Rep & Alert State Machine
+    const events = [];
+    const activeSign = s.repSign !== null ? s.repSign : (s.aDom >= 0 ? 1 : -1);
+    const signedA = s.aDom * (s.phase === 'IDLE' ? activeSign : s.pendingSign);
+
+    const completeRep = (reenterConcentric) => {
+      if (s.repSign === null) s.repSign = s.pendingSign;
+      s.repCount += 1;
+      s.repPeaks.push(s.peakPos);
+
+      if (s.repCount === 1) {
+        s.aRef = Math.max(0.8, s.peakPos);
+        s.eRef = Math.max(0.8, s.peakNeg);
+        s.jRef = Math.max(8.0, s.peakJerkNeg);
+        s.basePeak = s.peakPos;
+      } else {
+        s.aRef = 0.75 * s.aRef + 0.25 * s.peakPos;
+        if (!s.shockFlagged) {
+          s.eRef = 0.75 * s.eRef + 0.25 * s.peakNeg;
+          s.jRef = 0.75 * s.jRef + 0.25 * s.peakJerkNeg;
+        }
+        if (s.repCount === 2) {
+          s.basePeak = 0.5 * (s.repPeaks[0] + s.repPeaks[1]);
+        } else if (s.basePeak > 0) {
+          s.fatigueRatio = 1 - s.peakPos / s.basePeak;
+          if (s.fatigueRatio >= 0.20) {
+            s.fatigueStreak += 1;
+          } else {
+            s.fatigueStreak = 0;
+          }
+          if (s.fatigueStreak >= 2 || s.fatigueRatio >= 0.25) {
+            s.lastAlertT = nowSec;
+            events.push({
+              type: 'FATIGUE_SLOWDOWN',
+              repCount: s.repCount,
+              fatigueRatio: s.fatigueRatio,
+            });
+          }
+        }
+      }
+
+      if (reenterConcentric) {
+        s.phase = 'CONCENTRIC';
+        s.repStartT = nowSec;
+        s.peakPos = signedA;
+        s.peakNeg = 0;
+        s.peakJerkNeg = 0;
+        s.shockFlagged = false;
+        s.exitHold = 0;
+      } else {
+        s.phase = 'IDLE';
+      }
+    };
+
+    if (s.phase === 'IDLE') {
+      if (Math.abs(s.aDom) > s.tEnter && (s.repSign === null || signedA > s.tEnter)) {
+        s.enterHold += dt;
+      } else {
+        s.enterHold = 0;
+      }
+      if (s.enterHold >= 0.04) {
+        s.pendingSign = s.repSign !== null ? s.repSign : (s.aDom >= 0 ? 1 : -1);
+        s.phase = 'CONCENTRIC';
+        s.repStartT = nowSec;
+        s.peakPos = Math.abs(s.aDom);
+        s.peakNeg = 0;
+        s.peakJerkNeg = 0;
+        s.shockFlagged = false;
+        s.exitHold = 0;
+        if (nowSec - s.lastTurnaroundT > 0.9) {
+          s.lastTurnaroundT = nowSec;
+          events.push({ type: 'TURNAROUND' });
+        }
+      }
+    } else if (s.phase === 'CONCENTRIC') {
+      s.peakPos = Math.max(s.peakPos, signedA);
+      if (signedA < -s.tEnter) {
+        s.phase = 'ECCENTRIC';
+        s.peakNeg = -signedA;
+        s.peakJerkNeg = Math.abs(s.jerk);
+      } else if (nowSec - s.repStartT > 4.0) {
+        s.phase = 'IDLE';
+      }
+    } else if (s.phase === 'ECCENTRIC') {
+      s.peakNeg = Math.max(s.peakNeg, -signedA);
+      s.peakJerkNeg = Math.max(s.peakJerkNeg, Math.abs(s.jerk));
+
+      const extremePreCalib = s.repCount === 0 && s.peakNeg > Math.max(6.5, 8 * s.sigmaNoise);
+      const postCalibShock = s.repCount >= 1 && (s.peakJerkNeg > s.tShockJ || s.peakNeg > s.tShockA);
+      if ((extremePreCalib || postCalibShock) && !s.shockFlagged) {
+        s.shockFlagged = true;
+        if (nowSec - s.lastAlertT > 0.8) {
+          s.lastAlertT = nowSec;
+          events.push({
+            type: 'ECCENTRIC_SHOCK',
+            peakNeg: s.peakNeg,
+            tShockA: s.tShockA,
+          });
+        }
+      }
+
+      if (Math.abs(s.aDom) < s.tExit) {
+        s.exitHold += dt;
+      } else {
+        s.exitHold = 0;
+      }
+
+      const nextConcentric = signedA > s.tEnter;
+      if ((s.exitHold >= 0.10 || nextConcentric) && nowSec - s.repStartT >= 0.45) {
+        completeRep(nextConcentric);
+      } else if (nowSec - s.repStartT > 6.0) {
+        s.phase = 'IDLE';
+      }
+    }
+
+    // 5. Auto Dynamic Range Envelope & Buffer
+    s.buf.push({ aDom: s.aDom, shock: s.shockFlagged });
+    if (s.buf.length > MOTION_BUF_MAX) s.buf.shift();
+
+    let winMax = 0;
+    for (let i = 0; i < s.buf.length; i += 1) {
+      const av = Math.abs(s.buf[i].aDom);
+      if (av > winMax) winMax = av;
+    }
+    const targetM = Math.max(Math.abs(s.aDom), 0.85 * winMax);
+    const tauRange = targetM > s.smoothMaxAbs ? 0.08 : 1.80;
+    const alphaRange = dt / (tauRange + dt);
+    s.smoothMaxAbs = (1 - alphaRange) * s.smoothMaxAbs + alphaRange * targetM;
+    s.range = Math.max(1.0, s.smoothMaxAbs * 1.25);
+
+    return events;
+  }
+
+  function generateSimulatedAccelSample(scenario, tSec, repIdxRef) {
+    // Ground-truth phone orientation (arbitrary tilt)
+    const ux = 0.25;
+    const uy = 0.88;
+    const uz = 0.40;
+    const uNorm = Math.hypot(ux, uy, uz);
+    const u = [ux / uNorm, uy / uNorm, uz / uNorm];
+
+    let sVal = 0;
+    if (scenario === 'eccentric_fast') {
+      const period = 1.7;
+      const k = Math.floor(tSec / period);
+      const phi = (tSec % period) / period;
+      repIdxRef.current = k;
+      const aPlus = 3.8;
+      if (k < 3) {
+        sVal = aPlus * Math.sin(2 * Math.PI * phi) * Math.sin(Math.PI * phi);
+      } else if (phi < 0.55) {
+        sVal = aPlus * Math.sin((Math.PI * phi) / 0.55);
+      } else {
+        const z = (phi - 0.82) / 0.032;
+        sVal = 1.2 - 2.3 * aPlus * Math.exp(-0.5 * z * z);
+      }
+    } else {
+      // controlled_fatigue: smooth progressive slowdown across reps
+      let elapsed = tSec;
+      let k = 0;
+      let period = 1.8;
+      while (elapsed >= period) {
+        elapsed -= period;
+        k += 1;
+        period = 1.8 + 0.12 * k;
+      }
+      const phi = elapsed / period;
+      repIdxRef.current = k;
+      const aPeak = 4.2 * Math.max(0.55, 1 - 0.09 * k);
+      sVal = aPeak * Math.sin(2 * Math.PI * phi) * Math.sin(Math.PI * phi);
+    }
+
+    // Small Gaussian-like sensor noise
+    const n1 = (Math.random() + Math.random() - 1) * 0.08;
+    const n2 = (Math.random() + Math.random() - 1) * 0.08;
+    const n3 = (Math.random() + Math.random() - 1) * 0.08;
+
+    return [
+      sVal * u[0] + n1,
+      sVal * u[1] + n2,
+      sVal * u[2] + n3,
+    ];
+  }
 
   const mmcLive = {
-    mode: 'pose', // 'pose' | 'motion'
     voiceEnabled: true,
     sonifyEnabled: true,
-    stereoEnabled: true,
-    reps: 0,
     alertsCount: 0,
     fatigueReached: false,
     lastInterruptMs: 0,
-    lastTurnaroundMs: 0,
     events: [],
-    // Shared velocity & rep-phase tracker
-    phase: 'idle', // 'idle' | 'eccentric' | 'concentric'
-    prevY: null,
-    prevVelMs: 0,
-    conPeakVel: 0,
-    baselinePeaks: [],
-    lastMetricText: '—',
-    // Mode A (Camera / Pose)
-    poseStream: null,
-    poseRafId: null,
-    poseLastInferMs: 0,
-    poseLandmarker: null,
-    poseSimRafId: null,
-    poseSimStartMs: 0,
-    // Mode B (DeviceMotion / Simulator)
     motionListening: false,
     motionHandler: null,
     motionSimTimer: null,
-    motionVel: 0,
-    motionAccSmooth: 0,
-    motionLastSampleMs: 0,
-    motionBuffer: [],
+    dsp: createInertialState(),
   };
 
-  function getSelectedExerciseKey() {
-    return document.getElementById('train-exercise')?.value || 'db_bench';
-  }
-
-  function updateMmcHud(state, badgeText, cueText, metricText) {
+  function updateMmcHud(stateName, badgeText, cueText, metricText) {
     const banner = document.getElementById('mmc-live-banner');
     if (!banner) return;
-    banner.dataset.state = state;
+    banner.dataset.state = stateName;
     document.getElementById('mmc-live-badge').textContent = badgeText;
     document.getElementById('mmc-live-cue').textContent = cueText;
-    document.getElementById('mmc-kpi-reps').textContent = `${mmcLive.reps} 下`;
+    document.getElementById('mmc-kpi-reps').textContent = `${mmcLive.dsp.repCount} 下`;
     document.getElementById('mmc-kpi-alerts').textContent = `${mmcLive.alertsCount} 次`;
     if (metricText !== undefined) {
-      mmcLive.lastMetricText = metricText;
       document.getElementById('mmc-kpi-metric').textContent = metricText;
     }
   }
@@ -275,579 +517,138 @@
     renderMmcEventLog();
   }
 
-  function resetMmcSession() {
-    mmcLive.reps = 0;
-    mmcLive.alertsCount = 0;
-    mmcLive.fatigueReached = false;
-    mmcLive.lastInterruptMs = 0;
-    mmcLive.lastTurnaroundMs = 0;
-    mmcLive.events = [];
-    mmcLive.phase = 'idle';
-    mmcLive.prevY = null;
-    mmcLive.prevVelMs = 0;
-    mmcLive.conPeakVel = 0;
-    mmcLive.baselinePeaks = [];
-    mmcLive.motionVel = 0;
-    mmcLive.motionAccSmooth = 0;
-    mmcLive.motionLastSampleMs = 0;
-    mmcLive.motionBuffer = [];
-    renderMmcEventLog();
-    updateMmcHud('ok', '監控中（安靜模式）', '發力穩定時保持安靜不吵人；偵測到異常會立即介入', '正常');
-  }
-
-  function triggerMmcInterrupt({ level, voiceText, logText, pan = 0, freq = 520, isCompensation = false }) {
+  function triggerMmcInterrupt({ level, voiceText, logText, freq = 520, isAlert = false }) {
     const now = performance.now();
-    const minGap = level === 'ok' ? 1100 : 1800;
+    const minGap = level === 'ok' ? 900 : 1600;
     if (now - mmcLive.lastInterruptMs < minGap) return false;
     mmcLive.lastInterruptMs = now;
 
-    if (isCompensation) mmcLive.alertsCount += 1;
-
-    const effectivePan = mmcLive.stereoEnabled ? pan : 0;
-    if (mmcLive.sonifyEnabled || (mmcLive.stereoEnabled && effectivePan !== 0)) {
-      playStereoTone(freq, level === 'warn' ? 0.22 : 0.14, effectivePan, level === 'warn' ? 'sawtooth' : 'triangle', 0.16);
+    if (isAlert) mmcLive.alertsCount += 1;
+    if (mmcLive.sonifyEnabled) {
+      playTone(freq, level === 'warn' ? 0.22 : 0.14, level === 'warn' ? 'sawtooth' : 'triangle', 0.15);
     }
     if (mmcLive.voiceEnabled && voiceText) {
       speakZh(voiceText);
     }
 
-    const badge = level === 'warn' ? '代償／失控介入' : level === 'fatigue' ? '力竭有效段' : '轉折踩點';
+    const badge = level === 'warn' ? '離心衝擊警告' : level === 'fatigue' ? '力竭掉速' : '發力轉折';
     updateMmcHud(level, badge, logText);
     appendMmcEvent(level, logText);
     return true;
   }
 
-  function stepVelocityPhase(vel, nowMs, preset, runawayThreshold, turnThreshold) {
-    // vel > 0 means concentric (pushing/pulling up); vel < 0 means eccentric (lowering)
-    if (vel < -runawayThreshold) {
-      mmcLive.phase = 'eccentric';
-      triggerMmcInterrupt({
-        level: 'warn',
-        voiceText: '慢放撐住',
-        logText: `離心過快！請煞車慢放（${preset.targetMuscle}）`,
-        freq: 698,
-        isCompensation: true,
-      });
-      return;
-    }
-
-    if (vel < -turnThreshold) {
-      mmcLive.phase = 'eccentric';
-      return;
-    }
-
-    if (vel > turnThreshold) {
-      if (mmcLive.phase === 'eccentric' && nowMs - mmcLive.lastTurnaroundMs > 900) {
-        mmcLive.lastTurnaroundMs = nowMs;
-        mmcLive.conPeakVel = vel;
-        if (mmcLive.sonifyEnabled) playStereoTone(523, 0.11, 0, 'sine', 0.12);
-        if (mmcLive.voiceEnabled) speakZh(preset.turnaroundVoice);
-        updateMmcHud('ok', '轉折踩點', `${preset.turnaroundVoice}！`);
-        appendMmcEvent('ok', `轉折口令：${preset.turnaroundVoice}`);
-      } else {
-        mmcLive.conPeakVel = Math.max(mmcLive.conPeakVel, vel);
-      }
-      mmcLive.phase = 'concentric';
-      return;
-    }
-
-    // Settled near top after concentric phase -> count completed rep & evaluate fatigue
-    if (mmcLive.phase === 'concentric' && Math.abs(vel) <= turnThreshold * 0.65) {
-      mmcLive.phase = 'idle';
-      if (mmcLive.conPeakVel <= 0) return;
-
-      mmcLive.reps += 1;
-      if (mmcLive.baselinePeaks.length < 2) {
-        mmcLive.baselinePeaks.push(mmcLive.conPeakVel);
-      } else {
-        const baseline = mmcLive.baselinePeaks.reduce((a, b) => a + b, 0) / mmcLive.baselinePeaks.length;
-        if (baseline > 0 && mmcLive.conPeakVel < baseline * 0.68 && !mmcLive.fatigueReached) {
-          mmcLive.fatigueReached = true;
-          triggerMmcInterrupt({
-            level: 'fatigue',
-            voiceText: preset.fatigueVoice,
-            logText: `偵測向心掉速（第 ${mmcLive.reps} 下）→ 進入高張力有效區：${preset.fatigueVoice}`,
-            freq: 440,
-          });
-        }
-      }
-      mmcLive.conPeakVel = 0;
-      document.getElementById('mmc-kpi-reps').textContent = `${mmcLive.reps} 下`;
-    }
+  function resetMmcSession() {
+    mmcLive.alertsCount = 0;
+    mmcLive.fatigueReached = false;
+    mmcLive.lastInterruptMs = 0;
+    mmcLive.events = [];
+    mmcLive.dsp = createInertialState();
+    renderMmcEventLog();
+    updateMmcHud('ok', '感測中', '追蹤主運動軸線性加速度（自適應門檻已啟用）', '0.00 m/s²');
+    drawMotionWaveformCanvas();
   }
 
-  // ---------- Mode A: MediaPipe Pose Landmarker + Animated Simulator ----------
-  async function loadPoseLandmarker() {
-    if (mmcLive.poseLandmarker) return mmcLive.poseLandmarker;
-    const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/+esm');
-    const fileset = await vision.FilesetResolver.forVisionTasks(
-      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm'
-    );
-    mmcLive.poseLandmarker = await vision.PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: {
-        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
-        delegate: 'GPU',
-      },
-      runningMode: 'VIDEO',
-      numPoses: 1,
-    });
-    return mmcLive.poseLandmarker;
-  }
-
-  function computeAngleDeg(a, b, c) {
-    const abx = a.x - b.x;
-    const aby = a.y - b.y;
-    const cbx = c.x - b.x;
-    const cby = c.y - b.y;
-    const dot = abx * cbx + aby * cby;
-    const mag = Math.hypot(abx, aby) * Math.hypot(cbx, cby);
-    if (mag < 1e-6) return 0;
-    const cosVal = Math.max(-1, Math.min(1, dot / mag));
-    return (Math.acos(cosVal) * 180) / Math.PI;
-  }
-
-  function drawPoseSkeletonCanvas(ctx, width, height, lm, alertJoints, statusLine, clearBg) {
-    if (clearBg) {
-      ctx.fillStyle = '#F7F8FA';
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = '#E2E7EC';
-      ctx.lineWidth = 1;
-      for (let x = 40; x < width; x += 40) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
-      for (let y = 40; y < height; y += 40) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-    }
-
-    if (!lm || lm.length < 29) {
-      if (clearBg) {
-        ctx.fillStyle = '#7B8794';
-        ctx.font = '12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('開啟鏡頭或點「模擬：正常→代償→力竭」檢視即時骨架介入', width / 2, height / 2);
-      }
-      return;
-    }
-
-    const alertSet = new Set(alertJoints);
-    const hasAlert = alertSet.size > 0;
-
-    ctx.lineCap = 'round';
-    for (const [i, j] of POSE_CONNECTIONS) {
-      const p1 = lm[i];
-      const p2 = lm[j];
-      if (!p1 || !p2) continue;
-      const limbWarn = alertSet.has(i) || alertSet.has(j);
-      ctx.strokeStyle = limbWarn ? '#C47A2C' : '#2B6E4E';
-      ctx.lineWidth = limbWarn ? 4 : 2.8;
-      ctx.beginPath();
-      ctx.moveTo(p1.x * width, p1.y * height);
-      ctx.lineTo(p2.x * width, p2.y * height);
-      ctx.stroke();
-    }
-
-    const trackedIds = [7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
-    for (const idx of trackedIds) {
-      const p = lm[idx];
-      if (!p) continue;
-      const warn = alertSet.has(idx);
-      ctx.fillStyle = warn ? '#B43E3E' : '#2B6E4E';
-      ctx.beginPath();
-      ctx.arc(p.x * width, p.y * height, warn ? 5.5 : 3.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Compact live metric HUD chip inside canvas top-left
-    ctx.fillStyle = hasAlert ? 'rgba(180, 62, 62, 0.88)' : 'rgba(23, 32, 38, 0.78)';
-    ctx.fillRect(8, 8, Math.min(width - 16, 240), 24);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '600 11px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(statusLine, 14, 24);
-  }
-
-  function evaluatePoseLandmarks(lm, presetKey, nowMs, clearBg = true) {
-    const canvas = document.getElementById('mmc-pose-canvas');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-
-    if (!lm || lm.length < 29) {
-      drawPoseSkeletonCanvas(ctx, canvas.width, canvas.height, null, [], '', clearBg);
-      return;
-    }
-
-    const preset = EXERCISE_PRESETS[presetKey] || EXERCISE_PRESETS.db_bench;
-    const earL = lm[7];
-    const earR = lm[8];
-    const shL = lm[11];
-    const shR = lm[12];
-    const elL = lm[13];
-    const elR = lm[14];
-    const wrL = lm[15];
-    const wrR = lm[16];
-    const hipL = lm[23];
-    const hipR = lm[24];
-    const kneeL = lm[25];
-    const kneeR = lm[26];
-    const ankleL = lm[27];
-    const ankleR = lm[28];
-
-    const torsoH = Math.max(0.12, ((hipL.y + hipR.y) * 0.5) - ((shL.y + shR.y) * 0.5));
-    const alertJoints = [];
-    let compTriggered = false;
-    let pan = 0;
-    let metricValueStr = '—';
-    let trackY = (wrL.y + wrR.y) * 0.5;
-
-    if (presetKey === 'lat_raise') {
-      const shrugL = (shL.y - earL.y) / torsoH;
-      const shrugR = (shR.y - earR.y) / torsoH;
-      const minShrug = Math.min(shrugL, shrugR);
-      metricValueStr = `${minShrug.toFixed(2)}`;
-      if (minShrug < 0.22) {
-        compTriggered = true;
-        if (shrugL < shrugR - 0.03) {
-          alertJoints.push(7, 11);
-          pan = -0.85;
-        } else if (shrugR < shrugL - 0.03) {
-          alertJoints.push(8, 12);
-          pan = 0.85;
-        } else {
-          alertJoints.push(7, 8, 11, 12);
-        }
-      }
-    } else if (presetKey === 'db_bench') {
-      const flareL = computeAngleDeg(elL, shL, hipL);
-      const flareR = computeAngleDeg(elR, shR, hipR);
-      const maxFlare = Math.max(flareL, flareR);
-      metricValueStr = `${Math.round(maxFlare)}°`;
-      if (maxFlare > 75) {
-        compTriggered = true;
-        if (flareL >= flareR) {
-          alertJoints.push(11, 13);
-          pan = -0.85;
-        } else {
-          alertJoints.push(12, 14);
-          pan = 0.85;
-        }
-      }
-    } else if (presetKey === 'barbell_squat') {
-      trackY = (hipL.y + hipR.y) * 0.5;
-      const ankleSpan = Math.max(0.06, Math.abs(ankleR.x - ankleL.x));
-      const kneeRatio = Math.abs(kneeR.x - kneeL.x) / ankleSpan;
-      metricValueStr = `${kneeRatio.toFixed(2)}`;
-      if (kneeRatio < 0.78) {
-        compTriggered = true;
-        alertJoints.push(25, 26);
-      }
-    } else if (presetKey === 'rdl') {
-      trackY = (hipL.y + hipR.y) * 0.5;
-      const drift = ((Math.abs(wrL.x - hipL.x) + Math.abs(wrR.x - hipR.x)) * 0.5) / torsoH;
-      metricValueStr = `${drift.toFixed(2)}`;
-      if (drift > 0.36) {
-        compTriggered = true;
-        alertJoints.push(15, 16, 23, 24);
-      }
-    } else if (presetKey === 'db_row') {
-      const swing = Math.abs(shL.y - shR.y) / torsoH;
-      metricValueStr = `${swing.toFixed(2)}`;
-      if (swing > 0.24) {
-        compTriggered = true;
-        alertJoints.push(11, 12, 23, 24);
-        pan = shL.y < shR.y ? -0.85 : 0.85;
-      }
-    }
-
-    document.getElementById('mmc-kpi-metric-label').textContent = preset.compMetricName;
-    document.getElementById('mmc-kpi-metric').textContent = metricValueStr;
-
-    if (compTriggered) {
-      const sideHint = pan < -0.2 ? '（左側偏高）' : pan > 0.2 ? '（右側偏高）' : '';
-      triggerMmcInterrupt({
-        level: 'warn',
-        voiceText: preset.compInterruptVoice,
-        logText: `偵測「${preset.trapMuscle}」代償${sideHint} → 語音介入：${preset.compInterruptVoice}`,
-        pan,
-        freq: 620,
-        isCompensation: true,
-      });
-    }
-
-    if (mmcLive.prevY !== null && mmcLive.prevVelMs > 0) {
-      const dt = Math.max(0.02, (nowMs - mmcLive.prevVelMs) / 1000);
-      const velUp = -(trackY - mmcLive.prevY) / dt; // normalized units / sec
-      stepVelocityPhase(velUp, nowMs, preset, 0.62, 0.065);
-    }
-    mmcLive.prevY = trackY;
-    mmcLive.prevVelMs = nowMs;
-
-    const hudText = compTriggered
-      ? `警告：${preset.compInterruptVoice} (${preset.compMetricName} ${metricValueStr})`
-      : `${preset.compMetricName} ${metricValueStr} · 穩定監控中`;
-    drawPoseSkeletonCanvas(ctx, canvas.width, canvas.height, lm, alertJoints, hudText, clearBg);
-  }
-
-  function stopPoseCamera() {
-    if (mmcLive.poseRafId) {
-      cancelAnimationFrame(mmcLive.poseRafId);
-      mmcLive.poseRafId = null;
-    }
-    if (mmcLive.poseStream) {
-      mmcLive.poseStream.getTracks().forEach((t) => t.stop());
-      mmcLive.poseStream = null;
-    }
-    const video = document.getElementById('mmc-pose-video');
-    if (video) video.srcObject = null;
-    const startBtn = document.getElementById('mmc-pose-start-btn');
-    const stopBtn = document.getElementById('mmc-pose-stop-btn');
-    if (startBtn) startBtn.disabled = false;
-    if (stopBtn) stopBtn.disabled = true;
-  }
-
-  function stopPoseSimulation() {
-    if (mmcLive.poseSimRafId) {
-      cancelAnimationFrame(mmcLive.poseSimRafId);
-      mmcLive.poseSimRafId = null;
-    }
-    const simBtn = document.getElementById('mmc-pose-sim-btn');
-    const simStopBtn = document.getElementById('mmc-pose-sim-stop-btn');
-    if (simBtn) simBtn.hidden = false;
-    if (simStopBtn) simStopBtn.hidden = true;
-  }
-
-  async function startPoseCamera() {
-    stopPoseSimulation();
-    if (!navigator.mediaDevices?.getUserMedia) {
-      updateMmcHud('warn', '不支援鏡頭', '此瀏覽器不支援鏡頭存取，請改用右側「模擬骨架」或「B. 慣性耳機」');
-      return;
-    }
-    try {
-      updateMmcHud('idle', '載入中', '正在開啟鏡頭與載入 MediaPipe 姿態模型...');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } },
-      });
-      mmcLive.poseStream = stream;
-      const video = document.getElementById('mmc-pose-video');
-      video.srcObject = stream;
-      await video.play();
-
-      const landmarker = await loadPoseLandmarker();
-      resetMmcSession();
-      document.getElementById('mmc-pose-start-btn').disabled = true;
-      document.getElementById('mmc-pose-stop-btn').disabled = false;
-
-      const canvas = document.getElementById('mmc-pose-canvas');
-      const ctx = canvas.getContext('2d');
-      mmcLive.poseLastInferMs = 0;
-
-      const loop = () => {
-        if (!mmcLive.poseStream) return;
-        const nowMs = performance.now();
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-        if (nowMs - mmcLive.poseLastInferMs >= 55 && video.readyState >= 2) {
-          mmcLive.poseLastInferMs = nowMs;
-          const res = landmarker.detectForVideo(video, nowMs);
-          const lm = res?.landmarks?.[0] || null;
-          evaluatePoseLandmarks(lm, getSelectedExerciseKey(), nowMs, false);
-        }
-        mmcLive.poseRafId = requestAnimationFrame(loop);
-      };
-      mmcLive.poseRafId = requestAnimationFrame(loop);
-    } catch (err) {
-      stopPoseCamera();
-      updateMmcHud('warn', '無法啟用', `鏡頭或模型載入失敗（${err.message}），可直接點「模擬：正常→代償→力竭」體驗`);
-    }
-  }
-
-  function generateSimulatedPoseLandmarks(presetKey, elapsedSec) {
-    // 4-rep demonstration timeline (13.4s total):
-    // Rep 1 (0..2.8s): Clean; Rep 2 (2.8..5.6s): Clean; Rep 3 (5.6..8.6s): Compensation; Rep 4 (8.6..13.4s): Slow concentric fatigue
-    const phaseDef = [
-      { start: 0.0, end: 2.8, comp: false, slow: false },
-      { start: 2.8, end: 5.6, comp: false, slow: false },
-      { start: 5.6, end: 8.6, comp: true, slow: false },
-      { start: 8.6, end: 13.4, comp: false, slow: true },
-    ];
-    let active = phaseDef[3];
-    for (const seg of phaseDef) {
-      if (elapsedSec >= seg.start && elapsedSec <= seg.end) {
-        active = seg;
-        break;
-      }
-    }
-    const localT = Math.max(0, Math.min(1, (elapsedSec - active.start) / (active.end - active.start)));
-    const eccEnd = active.slow ? 0.28 : 0.48;
-    const conEnd = 0.90;
-    let lift; // 0 = bottom/stretched, 1 = top/contracted
-    if (localT < eccEnd) {
-      lift = 1 - localT / eccEnd;
-    } else if (localT < conEnd) {
-      lift = (localT - eccEnd) / (conEnd - eccEnd);
-    } else {
-      lift = 1;
-    }
-
-    const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5 }));
-    const shYBase = 0.30;
-    const compWave = active.comp ? Math.sin(localT * Math.PI) : 0;
-
-    // Base upright upper & lower body frame
-    lm[7] = { x: 0.46, y: 0.17 };
-    lm[8] = { x: 0.54, y: 0.17 };
-    lm[11] = { x: 0.39, y: shYBase };
-    lm[12] = { x: 0.61, y: shYBase };
-    lm[23] = { x: 0.42, y: 0.62 };
-    lm[24] = { x: 0.58, y: 0.62 };
-    lm[25] = { x: 0.41, y: 0.78 };
-    lm[26] = { x: 0.59, y: 0.78 };
-    lm[27] = { x: 0.41, y: 0.93 };
-    lm[28] = { x: 0.59, y: 0.93 };
-
-    if (presetKey === 'lat_raise') {
-      if (compWave > 0.2) lm[11].y -= compWave * 0.095; // Left shoulder shrug -> triggers left-ear pan
-      const armSpread = 0.08 + lift * 0.19;
-      const armDropY = 0.56 - lift * 0.25;
-      lm[13] = { x: 0.39 - armSpread * 0.55, y: (lm[11].y + armDropY) * 0.5 };
-      lm[14] = { x: 0.61 + armSpread * 0.55, y: (lm[12].y + armDropY) * 0.5 };
-      lm[15] = { x: 0.39 - armSpread, y: armDropY };
-      lm[16] = { x: 0.61 + armSpread, y: armDropY };
-    } else if (presetKey === 'db_bench') {
-      const flareOut = compWave > 0.2 ? compWave * 0.14 : 0; // Left elbow flares outward > 75 deg
-      const wristY = 0.50 - lift * 0.24;
-      lm[13] = { x: 0.31 - flareOut, y: 0.44 - flareOut * 0.9 };
-      lm[14] = { x: 0.69, y: 0.44 };
-      lm[15] = { x: 0.35 - flareOut * 0.4, y: wristY };
-      lm[16] = { x: 0.65, y: wristY };
-    } else if (presetKey === 'barbell_squat') {
-      const drop = (1 - lift) * 0.16;
-      lm[7].y += drop;
-      lm[8].y += drop;
-      lm[11].y += drop;
-      lm[12].y += drop;
-      lm[23].y += drop;
-      lm[24].y += drop;
-      const cave = compWave > 0.2 ? compWave * 0.065 : 0; // Knees cave inward
-      lm[25] = { x: 0.40 + cave, y: 0.78 + drop * 0.25 };
-      lm[26] = { x: 0.60 - cave, y: 0.78 + drop * 0.25 };
-      lm[13] = { x: 0.34, y: lm[11].y + 0.06 };
-      lm[14] = { x: 0.66, y: lm[12].y + 0.06 };
-      lm[15] = { x: 0.35, y: lm[11].y - 0.02 };
-      lm[16] = { x: 0.65, y: lm[12].y - 0.02 };
-    } else if (presetKey === 'rdl') {
-      const hinge = (1 - lift) * 0.15;
-      lm[23].y += hinge * 0.7;
-      lm[24].y += hinge * 0.7;
-      lm[11].y += hinge;
-      lm[12].y += hinge;
-      const driftX = compWave > 0.2 ? compWave * 0.15 : 0.03; // Wrists drift away from hip X
-      lm[13] = { x: 0.42 + driftX * 0.5, y: lm[11].y + 0.14 };
-      lm[14] = { x: 0.58 - driftX * 0.5, y: lm[12].y + 0.14 };
-      lm[15] = { x: 0.42 + driftX, y: lm[23].y + 0.16 };
-      lm[16] = { x: 0.58 - driftX, y: lm[24].y + 0.16 };
-    } else {
-      // db_row
-      if (compWave > 0.2) lm[11].y -= compWave * 0.11; // Torso jerking
-      const pullY = 0.58 - lift * 0.20;
-      lm[13] = { x: 0.34, y: pullY - 0.06 };
-      lm[14] = { x: 0.66, y: pullY - 0.06 };
-      lm[15] = { x: 0.36, y: pullY };
-      lm[16] = { x: 0.64, y: pullY };
-    }
-    return lm;
-  }
-
-  function startPoseSimulation() {
-    stopAllMmcRealtime();
-    resetMmcSession();
-    ensureAudioCtx();
-    mmcLive.poseSimStartMs = performance.now();
-
-    document.getElementById('mmc-pose-sim-btn').hidden = true;
-    document.getElementById('mmc-pose-sim-stop-btn').hidden = false;
-
-    const tick = () => {
-      const nowMs = performance.now();
-      const elapsedSec = (nowMs - mmcLive.poseSimStartMs) / 1000;
-      if (elapsedSec > 13.6) {
-        stopPoseSimulation();
-        updateMmcHud(
-          mmcLive.fatigueReached ? 'fatigue' : 'ok',
-          '模擬展示完成',
-          `已完成 4 下示範（共介入 ${mmcLive.alertsCount} 次），可點「儲存本組即時念動紀錄」`
-        );
-        return;
-      }
-      const lm = generateSimulatedPoseLandmarks(getSelectedExerciseKey(), elapsedSec);
-      evaluatePoseLandmarks(lm, getSelectedExerciseKey(), nowMs, true);
-      mmcLive.poseSimRafId = requestAnimationFrame(tick);
-    };
-    mmcLive.poseSimRafId = requestAnimationFrame(tick);
-  }
-
-  // ---------- Mode B: Inertial Motion Sensor + Waveform Canvas + Simulator ----------
   function drawMotionWaveformCanvas() {
     const canvas = document.getElementById('mmc-motion-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const { width, height } = canvas;
+    const s = mmcLive.dsp;
+    const R = s.range;
+    const pad = 16;
+    const plotH = height - pad * 2;
+    const yAt = (v) => pad + (plotH * 0.5) * (1 - clamp(v, -R, R) / R);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
-    const midY = height * 0.52;
-    const scaleY = height * 0.36;
-
-    // Controlled zone band
+    // Exit band
+    const yExitTop = yAt(s.tExit);
+    const yExitBot = yAt(-s.tExit);
     ctx.fillStyle = '#F2F7F4';
-    ctx.fillRect(0, midY - scaleY * 0.55, width, scaleY * 1.1);
+    ctx.fillRect(0, yExitTop, width, Math.max(1, yExitBot - yExitTop));
 
     // Zero baseline
+    const yZero = yAt(0);
     ctx.strokeStyle = '#CBD3DC';
-    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(0, midY);
-    ctx.lineTo(width, midY);
+    ctx.moveTo(0, yZero);
+    ctx.lineTo(width, yZero);
     ctx.stroke();
 
-    // Eccentric runaway warning line (lower half)
-    const warnY = midY + scaleY * 0.68;
+    // +-tEnter dashed amber lines
+    ctx.save();
     ctx.strokeStyle = '#C47A2C';
-    ctx.beginPath();
-    ctx.moveTo(0, warnY);
-    ctx.lineTo(width, warnY);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 4]);
+    [s.tEnter, -s.tEnter].forEach((thr) => {
+      if (Math.abs(thr) <= R) {
+        const yy = yAt(thr);
+        ctx.beginPath();
+        ctx.moveTo(0, yy);
+        ctx.lineTo(width, yy);
+        ctx.stroke();
+      }
+    });
 
-    ctx.fillStyle = '#965610';
+    // +-tExit dotted gray lines
+    ctx.strokeStyle = '#9AA5B1';
+    ctx.setLineDash([2, 4]);
+    [s.tExit, -s.tExit].forEach((thr) => {
+      if (Math.abs(thr) <= R) {
+        const yy = yAt(thr);
+        ctx.beginPath();
+        ctx.moveTo(0, yy);
+        ctx.lineTo(width, yy);
+        ctx.stroke();
+      }
+    });
+
+    // Adaptive eccentric shock threshold line
+    const shockSign = -(s.repSign ?? 1);
+    const shockVal = shockSign * s.tShockA;
+    if (Math.abs(shockVal) <= R) {
+      const yShock = yAt(shockVal);
+      ctx.strokeStyle = '#B43E3E';
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, yShock);
+      ctx.lineTo(width, yShock);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Dynamic Y-axis labels (+R, 0, -R)
+    ctx.fillStyle = '#52606D';
     ctx.font = '10px sans-serif';
-    ctx.fillText('離心失控警戒線', 8, warnY - 4);
+    ctx.textAlign = 'left';
+    ctx.fillText(`+${R.toFixed(1)} m/s²`, 6, pad + 8);
+    ctx.fillText('0', 6, yZero - 3);
+    ctx.fillText(`-${R.toFixed(1)} m/s²`, 6, height - 6);
 
-    if (mmcLive.motionBuffer.length < 2) {
+    // Top-right adaptive threshold readout
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#52606D';
+    ctx.fillText(`進入 ±${s.tEnter.toFixed(2)} · 衝擊 ${s.tShockA.toFixed(1)} m/s²`, width - 8, pad + 8);
+    ctx.textAlign = 'left';
+
+    if (s.buf.length < 2) {
       ctx.fillStyle = '#7B8794';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('啟動慣性感測或點下方模擬按鈕，檢視即時張力與轉折波形', width / 2, midY - 12);
+      ctx.fillText('啟動慣性感測或模擬測試以檢視線性加速度波形', width / 2, yZero - 12);
       ctx.textAlign = 'left';
       return;
     }
 
-    const pts = mmcLive.motionBuffer;
-    const maxPts = 120;
-    for (let i = 1; i < pts.length; i += 1) {
-      const x1 = ((i - 1) / (maxPts - 1)) * width;
-      const x2 = (i / (maxPts - 1)) * width;
-      const y1 = midY - Math.max(-1.2, Math.min(1.2, pts[i - 1])) * scaleY;
-      const y2 = midY - Math.max(-1.2, Math.min(1.2, pts[i])) * scaleY;
-      ctx.strokeStyle = pts[i] < -0.68 ? '#C47A2C' : '#2B6E4E';
-      ctx.lineWidth = 2.6;
+    for (let i = 1; i < s.buf.length; i += 1) {
+      const x1 = ((i - 1) / (MOTION_BUF_MAX - 1)) * width;
+      const x2 = (i / (MOTION_BUF_MAX - 1)) * width;
+      const y1 = yAt(s.buf[i - 1].aDom);
+      const y2 = yAt(s.buf[i].aDom);
+      ctx.strokeStyle = s.buf[i].shock ? '#B43E3E' : '#2B6E4E';
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -855,15 +656,48 @@
     }
   }
 
-  function processMotionSample(velValue, nowMs) {
+  function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs) {
     const preset = getSelectedPreset();
-    mmcLive.motionBuffer.push(velValue);
-    if (mmcLive.motionBuffer.length > 120) mmcLive.motionBuffer.shift();
+    const s = mmcLive.dsp;
+    const events = stepInertialSample(s, ax, ay, az, hasLinearAcc, nowMs / 1000);
 
-    document.getElementById('mmc-kpi-metric-label').textContent = '速度指標';
-    document.getElementById('mmc-kpi-metric').textContent = `${velValue >= 0 ? '+' : ''}${velValue.toFixed(2)}`;
+    const metricEl = document.getElementById('mmc-kpi-metric');
+    if (metricEl) {
+      metricEl.textContent = `${s.aDom >= 0 ? '+' : ''}${s.aDom.toFixed(2)} m/s²`;
+    }
+    const repsEl = document.getElementById('mmc-kpi-reps');
+    if (repsEl) repsEl.textContent = `${s.repCount} 下`;
+    const subEl = document.getElementById('mmc-live-sub');
+    if (subEl) {
+      subEl.textContent = `動態範圍 ±${s.range.toFixed(1)} m/s² · 雜訊 ${s.sigmaNoise.toFixed(2)} · 門檻 ±${s.tEnter.toFixed(2)}`;
+    }
 
-    stepVelocityPhase(velValue, nowMs, preset, 0.68, 0.14);
+    for (const ev of events) {
+      if (ev.type === 'ECCENTRIC_SHOCK') {
+        triggerMmcInterrupt({
+          level: 'warn',
+          voiceText: '離心太快，控制下放',
+          logText: `離心衝擊過高（${ev.peakNeg.toFixed(1)} > ${ev.tShockA.toFixed(1)} m/s²）`,
+          freq: 698,
+          isAlert: true,
+        });
+      } else if (ev.type === 'FATIGUE_SLOWDOWN') {
+        if (!mmcLive.fatigueReached) {
+          mmcLive.fatigueReached = true;
+          triggerMmcInterrupt({
+            level: 'fatigue',
+            voiceText: preset.fatigueVoice,
+            logText: `第 ${ev.repCount} 下峰值加速度下降 ${Math.round(ev.fatigueRatio * 100)}%（進入力竭區）`,
+            freq: 440,
+          });
+        }
+      } else if (ev.type === 'TURNAROUND') {
+        if (mmcLive.sonifyEnabled) playTone(523, 0.1, 'sine', 0.11);
+        if (mmcLive.voiceEnabled) speakZh(preset.turnaroundVoice);
+        updateMmcHud('ok', '發力中', `${preset.turnaroundVoice}`);
+      }
+    }
+
     drawMotionWaveformCanvas();
   }
 
@@ -884,127 +718,76 @@
   }
 
   async function startMotionSensor() {
-    stopAllMmcRealtime();
+    stopMotionTracking();
     ensureAudioCtx();
     if (!('DeviceMotionEvent' in window)) {
-      updateMmcHud('warn', '無慣性感測', '此裝置無加速度計，請改用下方模擬按鈕體驗耳機即時引導');
+      updateMmcHud('warn', '不支援感測', '此裝置無加速度計，請改用下方模擬按鈕測試');
       return;
     }
     try {
       if (typeof DeviceMotionEvent.requestPermission === 'function') {
         const perm = await DeviceMotionEvent.requestPermission();
         if (perm !== 'granted') {
-          updateMmcHud('warn', '未授權', '需要動作與方向權限才能偵測離心速度');
+          updateMmcHud('warn', '未授權', '需要動作感測權限才能讀取加速度計');
           return;
         }
       }
     } catch (err) {
-      updateMmcHud('warn', '授權失敗', `無法取得慣性權限（${err.message}）`);
+      updateMmcHud('warn', '授權失敗', `無法取得動作感測權限（${err.message}）`);
       return;
     }
 
     resetMmcSession();
     mmcLive.motionListening = true;
-    mmcLive.motionLastSampleMs = performance.now();
     document.getElementById('mmc-motion-start-btn').disabled = true;
     document.getElementById('mmc-motion-stop-btn').disabled = false;
 
     mmcLive.motionHandler = (ev) => {
-      const acc = ev.acceleration || ev.accelerationIncludingGravity;
-      if (!acc) return;
-      const rawZ = (acc.y || 0) * 0.7 + (acc.z || 0) * 0.3;
-      const nowMs = performance.now();
-      const dt = Math.min(0.1, Math.max(0.01, (nowMs - mmcLive.motionLastSampleMs) / 1000));
-      mmcLive.motionLastSampleMs = nowMs;
-      mmcLive.motionAccSmooth = mmcLive.motionAccSmooth * 0.8 + rawZ * 0.2;
-      mmcLive.motionVel = mmcLive.motionVel * 0.92 + (mmcLive.motionAccSmooth * dt) * 0.45;
-      processMotionSample(mmcLive.motionVel, nowMs);
+      const lin = ev.acceleration;
+      const hasLin = Boolean(
+        lin
+        && Number.isFinite(lin.x)
+        && Number.isFinite(lin.y)
+        && Number.isFinite(lin.z)
+        && (Math.abs(lin.x) + Math.abs(lin.y) + Math.abs(lin.z) > 1e-4)
+      );
+      const src = hasLin ? lin : ev.accelerationIncludingGravity;
+      if (!src) return;
+      ingestAccelerationSample(src.x || 0, src.y || 0, src.z || 0, hasLin, performance.now());
     };
     window.addEventListener('devicemotion', mmcLive.motionHandler);
   }
 
   function startMotionSimulation(scenario) {
-    stopAllMmcRealtime();
+    stopMotionTracking();
     resetMmcSession();
     ensureAudioCtx();
 
     const startMs = performance.now();
     const durationSec = scenario === 'eccentric_fast' ? 9.2 : 11.4;
+    const repIdxRef = { current: 0 };
     document.getElementById('mmc-motion-stop-btn').disabled = false;
 
     mmcLive.motionSimTimer = setInterval(() => {
       const nowMs = performance.now();
-      const t = (nowMs - startMs) / 1000;
-      if (t > durationSec) {
+      const tSec = (nowMs - startMs) / 1000;
+      if (tSec > durationSec) {
         stopMotionTracking();
         updateMmcHud(
           mmcLive.fatigueReached ? 'fatigue' : 'ok',
-          '模擬展示完成',
-          `慣性引導結束（完成 ${mmcLive.reps} 下 · 介入 ${mmcLive.alertsCount} 次）`
+          '模擬完成',
+          `完成 ${mmcLive.dsp.repCount} 下 · 提示 ${mmcLive.alertsCount} 次`
         );
         return;
       }
-
-      // Compute synthetic controlled/runaway/fatigue velocity curve
-      let vel = 0;
-      if (scenario === 'eccentric_fast') {
-        // Rep 1 (0..3s) normal, Rep 2 (3..6s) fast eccentric spike (-0.95), Rep 3 (6..9s) normal
-        const repIdx = Math.floor(t / 3.0);
-        const f = (t % 3.0) / 3.0;
-        if (f < 0.45) {
-          const amp = repIdx === 1 ? -0.96 : -0.38;
-          vel = Math.sin((f / 0.45) * Math.PI) * amp;
-        } else if (f < 0.85) {
-          vel = Math.sin(((f - 0.45) / 0.40) * Math.PI) * 0.65;
-        }
-      } else {
-        // controlled_fatigue: Rep 1-2 peak 0.72, Rep 3 slow grinding concentric peak 0.36
-        const repIdx = Math.floor(t / 3.6);
-        const f = (t % 3.6) / 3.6;
-        if (f < 0.46) {
-          vel = Math.sin((f / 0.46) * Math.PI) * -0.40;
-        } else if (f < 0.88) {
-          const conAmp = repIdx >= 2 ? 0.36 : 0.74;
-          vel = Math.sin(((f - 0.46) / 0.42) * Math.PI) * conAmp;
-        }
-      }
-      processMotionSample(vel, nowMs);
-    }, 45);
-  }
-
-  function stopAllMmcRealtime() {
-    stopPoseCamera();
-    stopPoseSimulation();
-    stopMotionTracking();
-  }
-
-  function switchMmcMode(mode) {
-    stopAllMmcRealtime();
-    mmcLive.mode = mode;
-    const poseBtn = document.getElementById('mmc-mode-pose-btn');
-    const motionBtn = document.getElementById('mmc-mode-motion-btn');
-    const posePanel = document.getElementById('mmc-pose-panel');
-    const motionPanel = document.getElementById('mmc-motion-panel');
-
-    poseBtn.classList.toggle('is-active', mode === 'pose');
-    motionBtn.classList.toggle('is-active', mode === 'motion');
-    posePanel.hidden = mode !== 'pose';
-    motionPanel.hidden = mode !== 'motion';
-    updateMmcHud('idle', '待機中', mode === 'pose' ? '按下「開啟鏡頭骨架」或「模擬」開始即時偵測' : '按下「啟動慣性感測」或下方模擬按鈕體驗耳機動態引導', '—');
-    drawPoseSkeletonCanvas(document.getElementById('mmc-pose-canvas').getContext('2d'), 380, 240, null, [], '', true);
-    drawMotionWaveformCanvas();
+      const [ax, ay, az] = generateSimulatedAccelSample(scenario, tSec, repIdxRef);
+      ingestAccelerationSample(ax, ay, az, true, nowMs);
+    }, 25);
   }
 
   function renderMmcModule() {
-    const preset = getSelectedPreset();
-    const watchEl = document.getElementById('mmc-pose-watch-text');
-    if (watchEl) watchEl.textContent = `盯緊：${preset.watchLabel}`;
     const metricLbl = document.getElementById('mmc-kpi-metric-label');
-    if (metricLbl) metricLbl.textContent = mmcLive.mode === 'pose' ? preset.compMetricName : '速度指標';
-    const canvas = document.getElementById('mmc-pose-canvas');
-    if (canvas && !mmcLive.poseStream && !mmcLive.poseSimRafId) {
-      drawPoseSkeletonCanvas(canvas.getContext('2d'), canvas.width, canvas.height, null, [], '', true);
-    }
+    if (metricLbl) metricLbl.textContent = '即時加速度';
     drawMotionWaveformCanvas();
   }
 
@@ -1086,7 +869,7 @@
       metro.targetReps = cfg.reps;
       startBtn.textContent = '開始節拍';
       pauseBtn.disabled = true;
-      renderMetronomeUI('idle', '準備就緒', cfg.list[0].dur, cfg.list[0].dur, '按下開始後會有 3 秒預備倒數讓你擺好姿勢');
+      renderMetronomeUI('idle', '準備就緒', cfg.list[0].dur, cfg.list[0].dur, '按下開始後倒數 3 秒進入第一下');
     } else {
       metro.paused = true;
       startBtn.textContent = '繼續節拍';
@@ -1106,7 +889,7 @@
       metro.prepRemaining = 3;
       metro.lastWholeSecAnnounced = 3;
       if (metro.soundEnabled) playTone(440, 0.1, 'sine', 0.12);
-      renderMetronomeUI('idle', '預備就位', 3, 3, '擺好姿勢、深呼吸準備第一下');
+      renderMetronomeUI('idle', '預備就位', 3, 3, '準備進入第一下');
     }
     metro.running = true;
     metro.paused = false;
@@ -1131,7 +914,7 @@
           metro.inPrep = false;
           enterPhase(0);
         } else {
-          renderMetronomeUI('idle', '預備就位', metro.prepRemaining, 3, '擺好姿勢、深呼吸準備第一下');
+          renderMetronomeUI('idle', '預備就位', metro.prepRemaining, 3, '準備進入第一下');
         }
         return;
       }
@@ -1160,8 +943,8 @@
           stopMetronome(false);
           metro.paused = false;
           document.getElementById('metro-start-btn').textContent = '再來一組';
-          renderMetronomeUI('idle', '本組完成', 0, 1, `累積張力時間 ${Math.round(metro.totalTutSec)} 秒，記得組間休息！`);
-          toast(`完成 ${metro.targetReps} 下！累積 TUT ${Math.round(metro.totalTutSec)} 秒`);
+          renderMetronomeUI('idle', '本組完成', 0, 1, `累積張力時間 ${Math.round(metro.totalTutSec)} 秒`);
+          toast(`完成 ${metro.targetReps} 下，累積 TUT ${Math.round(metro.totalTutSec)} 秒。`);
           return;
         }
       } else {
@@ -1184,25 +967,33 @@
       if (restRemaining <= 0) {
         clearInterval(restTimerId);
         restTimerId = null;
-        lbl.textContent = '休息結束，準備下一組！';
+        lbl.textContent = '休息結束';
         playTone(784, 0.25, 'triangle', 0.16);
-        toast('組間休息時間到，準備下一組！');
+        toast('組間休息時間結束。');
       } else {
         lbl.textContent = `組間休息倒數：${restRemaining}s`;
       }
     }, 1000);
   }
 
-  // ---------- Module 1: Free-Weight Bar Path Tracker ----------
+  // ---------- Module 1: Free-Weight Bar Path Tracker (PyrLK + FB + ZNCC + Kalman + One-Euro) ----------
   const tracker = {
     mode: 'sim',
     points: [],
     drawing: false,
     camStream: null,
     camRafId: null,
-    targetRgb: null,
+    engine: null,
+    lastTrackState: null,
     lastStats: null,
   };
+
+  function getTrackerEngine() {
+    if (!tracker.engine && typeof window !== 'undefined' && window.BarPathTracker) {
+      tracker.engine = new window.BarPathTracker({ width: 380, height: 250 });
+    }
+    return tracker.engine;
+  }
 
   function computePathMetrics(points) {
     if (points.length < 2) return null;
@@ -1236,6 +1027,33 @@
     document.getElementById('path-drift-val').textContent = stats ? `${stats.maxDriftPx} px` : '— px';
     document.getElementById('path-rom-val').textContent = stats ? `${stats.romPx} px` : '— px';
     document.getElementById('path-duration-val').textContent = stats ? `${stats.durationSec} s` : '— s';
+  }
+
+  function drawTrackerReticle(ctx, trackState) {
+    if (!trackState || trackState.status === 'idle') return;
+    const { x, y, status } = trackState;
+    const r = 11;
+    ctx.save();
+    if (status === 'tracking') {
+      ctx.strokeStyle = '#2B6E4E';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+    } else if (status === 'coasting') {
+      ctx.strokeStyle = '#C47A2C';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+    } else if (status === 'lost') {
+      ctx.strokeStyle = '#B43E3E';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 8, y - 8);
+      ctx.lineTo(x + 8, y + 8);
+      ctx.moveTo(x + 8, y - 8);
+      ctx.lineTo(x - 8, y + 8);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function drawTrajectoryOverlay(ctx, width, height, clearBg = true) {
@@ -1276,7 +1094,7 @@
         ctx.fillStyle = '#7B8794';
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('理想垂直基準線（在畫布上下拖曳或點下方模擬按鈕）', width / 2, height / 2);
+        ctx.fillText('垂直基準線（在畫布上下拖曳或點選預設軌跡）', width / 2, height / 2);
       }
       return;
     }
@@ -1309,6 +1127,7 @@
 
   function renderSimCanvas() {
     const canvas = document.getElementById('barpath-canvas');
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
     drawTrajectoryOverlay(ctx, canvas.width, canvas.height, true);
     updatePathKpis(computePathMetrics(tracker.points));
@@ -1354,37 +1173,20 @@
       tracker.camStream.getTracks().forEach((t) => t.stop());
       tracker.camStream = null;
     }
+    const engine = getTrackerEngine();
+    if (engine) engine.reset();
+    tracker.lastTrackState = null;
+
     const video = document.getElementById('cam-video');
-    video.srcObject = null;
+    if (video) video.srcObject = null;
     document.getElementById('cam-start-btn').disabled = false;
     document.getElementById('cam-stop-btn').disabled = true;
-  }
-
-  function findColorCentroid(frameData, width, height, target) {
-    let sumX = 0;
-    let sumY = 0;
-    let count = 0;
-    for (let y = 0; y < height; y += 2) {
-      for (let x = 0; x < width; x += 2) {
-        const idx = (y * width + x) * 4;
-        const dr = frameData[idx] - target.r;
-        const dg = frameData[idx + 1] - target.g;
-        const db = frameData[idx + 2] - target.b;
-        if (dr * dr + dg * dg + db * db < 1800) {
-          sumX += x;
-          sumY += y;
-          count += 1;
-        }
-      }
-    }
-    if (count < 4) return null;
-    return { x: sumX / count, y: sumY / count };
   }
 
   async function startCameraTracker() {
     const statusEl = document.getElementById('cam-status-text');
     if (!navigator.mediaDevices?.getUserMedia) {
-      statusEl.textContent = '此瀏覽器環境不支援鏡頭存取，請改用「模擬／觸控」模式測試。';
+      statusEl.textContent = '此瀏覽器不支援鏡頭存取，請改用「模擬／觸控」模式。';
       return;
     }
     try {
@@ -1393,7 +1195,9 @@
       });
       tracker.camStream = stream;
       tracker.points = [];
-      tracker.targetRgb = null;
+      tracker.lastTrackState = null;
+      const engine = getTrackerEngine();
+      if (engine) engine.reset();
 
       const video = document.getElementById('cam-video');
       video.srcObject = stream;
@@ -1401,7 +1205,8 @@
 
       document.getElementById('cam-start-btn').disabled = true;
       document.getElementById('cam-stop-btn').disabled = false;
-      statusEl.textContent = '鏡頭已啟動：請點擊畫面中槓鈴端蓋或貼紙顏色以開始追蹤軌跡。';
+      const backendTag = engine ? engine.backend : 'pyrlk';
+      statusEl.textContent = `鏡頭已啟動（${backendTag}）：點擊畫面上的槓鈴端點或標記以鎖定追蹤。`;
 
       const canvas = document.getElementById('barpath-canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -1410,29 +1215,39 @@
         if (!tracker.camStream) return;
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-        if (tracker.targetRgb) {
+        if (engine && engine.status !== 'idle') {
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const pt = findColorCentroid(img.data, canvas.width, canvas.height, tracker.targetRgb);
-          if (pt) {
-            tracker.points.push({ x: pt.x, y: pt.y, t: Date.now() });
-            if (tracker.points.length > 260) tracker.points.shift();
+          const res = engine.update(img, performance.now());
+          tracker.lastTrackState = res;
+          if (res.status === 'tracking' || res.status === 'coasting') {
+            tracker.points.push({ x: res.x, y: res.y, t: Date.now() });
+            if (tracker.points.length > 360) tracker.points.shift();
+          }
+          if (res.status === 'tracking') {
+            statusEl.textContent = `追蹤鎖定中（信心 ${Math.round(res.confidence * 100)}% · 特徵點 ${res.inlierCount}/9）`;
+          } else if (res.status === 'coasting') {
+            statusEl.textContent = `短暫遮擋推估中（重鎖定搜尋 #${res.lostFrames}）`;
+          } else if (res.status === 'lost') {
+            statusEl.textContent = '目標已遺失，請重新點擊畫面上的槓鈴端點。';
           }
         }
 
         drawTrajectoryOverlay(ctx, canvas.width, canvas.height, false);
+        drawTrackerReticle(ctx, tracker.lastTrackState);
         updatePathKpis(computePathMetrics(tracker.points));
         tracker.camRafId = requestAnimationFrame(loop);
       };
 
       tracker.camRafId = requestAnimationFrame(loop);
     } catch (err) {
-      statusEl.textContent = `無法開啟鏡頭（${err.message}），可切換回「模擬／觸控」模式使用。`;
+      statusEl.textContent = `無法開啟鏡頭（${err.message}），可切換回「模擬／觸控」模式。`;
     }
   }
 
   function renderTrainSets() {
     const list = document.getElementById('train-sets-list');
     const empty = document.getElementById('train-sets-empty');
+    if (!list || !empty) return;
     const sets = loadTrainSets();
     list.innerHTML = '';
     empty.hidden = sets.length > 0;
@@ -1444,16 +1259,16 @@
       const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
       if (s.type === 'mmc') {
-        const modeLabel = s.mode === 'motion' ? '慣性耳機' : s.mode === 'pose' ? '鏡頭骨架' : '念動';
+        const modeLabel = s.mode === 'motion' ? '慣性感測' : s.mode === 'pose' ? '姿態紀錄' : '感測';
         const rightMeta = s.mode
-          ? `完成 ${s.reps || 0} 下 · 介入 ${s.alertsCount || 0} 次${s.fatigueReached ? ' · 已達力竭段' : ''}`
-          : `感受度 ${s.rating || 3}/5 · ${s.feelLocation === 'target' ? '主導肌正確' : '疑似代償'}`;
+          ? `完成 ${s.reps || 0} 下 · 提示 ${s.alertsCount || 0} 次${s.fatigueReached ? ' · 已達力竭段' : ''}`
+          : `感受度 ${s.rating || 3}/5`;
         li.innerHTML = `
           <div class="history-item-head tabular-nums">
             <span>[${modeLabel}] ${s.exercise} · ${timeStr}</span>
             <span>${rightMeta}</span>
           </div>
-          <p class="history-item-body">${s.summary || s.note || '已完成即時念動監控'}</p>
+          <p class="history-item-body">${s.summary || s.note || '已完成組中感測紀錄'}</p>
         `;
       } else {
         li.innerHTML = `
@@ -1483,49 +1298,24 @@
       document.getElementById('tempo-bot').value = preset.tempo[1];
       document.getElementById('tempo-con').value = preset.tempo[2];
       document.getElementById('tempo-top').value = preset.tempo[3];
-      stopAllMmcRealtime();
+      stopMotionTracking();
       renderMmcModule();
       stopMetronome(true);
     });
 
-    // Real-Time MMC Mode Switcher & Audio Toggles
-    document.getElementById('mmc-mode-pose-btn').addEventListener('click', () => switchMmcMode('pose'));
-    document.getElementById('mmc-mode-motion-btn').addEventListener('click', () => switchMmcMode('motion'));
-
     document.getElementById('mmc-toggle-voice').addEventListener('click', (e) => {
       mmcLive.voiceEnabled = !mmcLive.voiceEnabled;
       e.currentTarget.setAttribute('aria-pressed', String(mmcLive.voiceEnabled));
-      if (mmcLive.voiceEnabled) speakZh('耳機語音糾正已開啟');
+      if (mmcLive.voiceEnabled) speakZh('語音提示已開啟');
     });
 
     document.getElementById('mmc-toggle-sonify').addEventListener('click', (e) => {
       mmcLive.sonifyEnabled = !mmcLive.sonifyEnabled;
       e.currentTarget.setAttribute('aria-pressed', String(mmcLive.sonifyEnabled));
-      if (mmcLive.sonifyEnabled) playStereoTone(523, 0.12, 0, 'sine', 0.14);
+      if (mmcLive.sonifyEnabled) playTone(523, 0.12, 'sine', 0.14);
     });
 
-    document.getElementById('mmc-toggle-stereo').addEventListener('click', (e) => {
-      mmcLive.stereoEnabled = !mmcLive.stereoEnabled;
-      e.currentTarget.setAttribute('aria-pressed', String(mmcLive.stereoEnabled));
-      if (mmcLive.stereoEnabled) {
-        playStereoTone(440, 0.1, -0.85, 'triangle', 0.12);
-        setTimeout(() => playStereoTone(523, 0.1, 0.85, 'triangle', 0.12), 130);
-      }
-    });
-
-    // Mode A (Pose Camera & Simulator)
-    document.getElementById('mmc-pose-start-btn').addEventListener('click', startPoseCamera);
-    document.getElementById('mmc-pose-stop-btn').addEventListener('click', () => {
-      stopPoseCamera();
-      updateMmcHud('idle', '已停止', '鏡頭骨架監控已停止');
-    });
-    document.getElementById('mmc-pose-sim-btn').addEventListener('click', startPoseSimulation);
-    document.getElementById('mmc-pose-sim-stop-btn').addEventListener('click', () => {
-      stopPoseSimulation();
-      updateMmcHud('idle', '已停止', '模擬已手動停止');
-    });
-
-    // Mode B (Inertial Motion Sensor & Simulators)
+    // Inertial Motion Sensor & Simulators
     document.getElementById('mmc-motion-start-btn').addEventListener('click', startMotionSensor);
     document.getElementById('mmc-motion-stop-btn').addEventListener('click', () => {
       stopMotionTracking();
@@ -1537,20 +1327,20 @@
     document.getElementById('save-mmc-btn').addEventListener('click', () => {
       const preset = getSelectedPreset();
       const sets = loadTrainSets();
-      const latestEv = mmcLive.events[0]?.text || `監控完成（共介入 ${mmcLive.alertsCount} 次）`;
+      const latestEv = mmcLive.events[0]?.text || `感測完成（提示 ${mmcLive.alertsCount} 次）`;
       sets.unshift({
         type: 'mmc',
-        mode: mmcLive.mode,
+        mode: 'motion',
         createdAt: new Date().toISOString(),
         exercise: preset.name,
-        reps: mmcLive.reps,
+        reps: mmcLive.dsp.repCount,
         alertsCount: mmcLive.alertsCount,
         fatigueReached: mmcLive.fatigueReached,
         summary: latestEv,
       });
       saveTrainSets(sets);
       renderTrainSets();
-      toast(`已儲存「${preset.name}」即時念動紀錄！`);
+      toast(`已儲存「${preset.name}」感測紀錄。`);
     });
 
     // Metronome
@@ -1562,7 +1352,7 @@
     document.getElementById('toggle-voice-cue').addEventListener('click', (e) => {
       metro.voiceEnabled = !metro.voiceEnabled;
       e.currentTarget.setAttribute('aria-pressed', String(metro.voiceEnabled));
-      if (metro.voiceEnabled) speakZh('語音念動提示已開啟');
+      if (metro.voiceEnabled) speakZh('語音提示已開啟');
     });
 
     document.getElementById('metro-start-btn').addEventListener('click', startMetronome);
@@ -1585,7 +1375,7 @@
       modeSimBtn.classList.add('is-active');
       modeCamBtn.classList.remove('is-active');
       camControls.hidden = true;
-      canvasHint.textContent = '可用滑鼠或手指直接在畫布上下拖曳模擬動作，或直接點擊下方預設測試軌跡：';
+      canvasHint.textContent = '在畫布上下拖曳測試，或點選下方預設軌跡：';
       renderSimCanvas();
     });
 
@@ -1594,7 +1384,7 @@
       modeCamBtn.classList.add('is-active');
       modeSimBtn.classList.remove('is-active');
       camControls.hidden = false;
-      canvasHint.textContent = '開啟鏡頭後點擊畫面上的反光點或色塊即可追蹤軌跡。';
+      canvasHint.textContent = '開啟鏡頭後，點擊畫面上的槓鈴端點或標記即可鎖定追蹤。';
     });
 
     document.getElementById('cam-start-btn').addEventListener('click', startCameraTracker);
@@ -1614,10 +1404,13 @@
       if (tracker.mode === 'cam') {
         if (!tracker.camStream) return;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const pixel = ctx.getImageData(Math.round(pt.x), Math.round(pt.y), 1, 1).data;
-        tracker.targetRgb = { r: pixel[0], g: pixel[1], b: pixel[2] };
-        tracker.points = [{ x: pt.x, y: pt.y, t: Date.now() }];
-        document.getElementById('cam-status-text').textContent = `已鎖定目標色塊 RGB(${pixel[0]}, ${pixel[1]}, ${pixel[2]})，開始移動槓鈴！`;
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const engine = getTrackerEngine();
+        if (engine) {
+          tracker.lastTrackState = engine.init(img, pt.x, pt.y, performance.now());
+          tracker.points = [{ x: pt.x, y: pt.y, t: Date.now() }];
+          document.getElementById('cam-status-text').textContent = `已鎖定特徵點 (${Math.round(pt.x)}, ${Math.round(pt.y)})，追蹤中。`;
+        }
         return;
       }
 
@@ -1642,7 +1435,9 @@
     document.getElementById('sim-drift-btn').addEventListener('click', () => runSimulatedTrajectory(true));
     document.getElementById('clear-path-btn').addEventListener('click', () => {
       tracker.points = [];
-      tracker.targetRgb = null;
+      tracker.lastTrackState = null;
+      const engine = getTrackerEngine();
+      if (engine) engine.reset();
       if (tracker.mode === 'sim') renderSimCanvas();
       else updatePathKpis(null);
     });
@@ -1663,20 +1458,29 @@
       });
       saveTrainSets(sets);
       renderTrainSets();
-      toast(`已儲存「${preset.name}」軌跡紀錄！`);
+      toast(`已儲存「${preset.name}」軌跡紀錄。`);
     });
 
     document.getElementById('sync-trained-btn').addEventListener('click', () => {
       if (window.BodyAutopilotBridge?.markTodayTrained) {
         window.BodyAutopilotBridge.markTodayTrained();
-        toast('已同步「今日有重訓」至週保底進度！');
+        toast('已更新本週重訓次數。');
       }
     });
   }
 
-  // Boot
-  bindTrainerEvents();
-  renderMmcModule();
-  renderSimCanvas();
-  renderTrainSets();
+  // Boot (browser) or export DSP helpers (Node unit tests)
+  if (typeof document !== 'undefined') {
+    bindTrainerEvents();
+    renderMmcModule();
+    renderSimCanvas();
+    renderTrainSets();
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      createInertialState,
+      stepInertialSample,
+      generateSimulatedAccelSample,
+    };
+  }
 })();

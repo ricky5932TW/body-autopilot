@@ -1268,7 +1268,6 @@ input[type="file"] {
   margin-bottom: 10px;
 }
 
-.mmc-pose-canvas,
 .mmc-motion-canvas {
   width: 100%;
   height: auto;

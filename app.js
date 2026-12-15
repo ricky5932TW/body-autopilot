@@ -5,14 +5,16 @@
   const KCAL_PER_KG = 7700;
 
   const SCHEDULE_LABELS = {
-    weekly_sun: '每週日 21:00 自動週評審',
-    every_3_days: '每 3 天整批整理待分析紀錄',
-    manual_only: '僅手動觸發（隨時由你決定）',
+    immediate: '儲存時立即計算',
+    daily_22: '每日 22:00 自動整理',
+    every_3_days: '每 3 天自動整理',
+    weekly_sun: '每週日 21:00 自動整理',
+    manual_only: '僅手動整理',
   };
 
   const AI_DEFAULTS = {
     demo: {
-      label: 'Demo 解析',
+      label: '離線範例模式',
       baseUrl: '',
       model: 'local-taiwan-food-parser',
     },
@@ -106,7 +108,7 @@
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   }
 
-  // ---------- Seed Demo Dataset (21 Days + 2 Pending Drops) ----------
+  // ---------- Seed Demo Dataset (21 Days, Zero Pending Queue) ----------
   function createDemoState() {
     const todayKey = getLocalDateKey(0);
     // Realistic BMI ~25 (175cm, 76.7kg -> ~75.5kg over 21 days with realistic water fluctuations)
@@ -131,7 +133,7 @@
       { offset: -3, weight: 75.6, kcal: 1930, protein: 135, trained: false, stepsMet: true, meal: '加熱滷味、乳清蛋白' },
       { offset: -2, weight: 75.4, kcal: 1840, protein: 140, trained: false, stepsMet: true, meal: '魚排便當、無糖豆漿' },
       { offset: -1, weight: 75.7, kcal: 2180, protein: 129, trained: false, stepsMet: false, meal: '石頭火鍋（牛肉盤、菜盤、冬粉）' },
-      { offset: 0, weight: 75.5, kcal: 410, protein: 35, trained: false, stepsMet: false, meal: '早上蛋餅、無糖豆漿' },
+      { offset: 0, weight: 75.5, kcal: 410, protein: 35, trained: true, stepsMet: true, meal: '早上蛋餅、無糖豆漿' },
     ];
 
     const dailyLogs = {};
@@ -156,30 +158,27 @@
       });
     }
 
-    const pendingUploads = [
+    // Already processed today's sample meals so initial load has zero pending clutter
+    entries.push(
       {
-        id: createId('pend'),
+        id: createId('ent'),
         date: todayKey,
-        rawText: '中午雞腿便當飯吃一半、茶葉蛋兩顆、無糖拿鐵',
-        weightKg: null,
-        trained: false,
-        stepsMet: true,
-        imageDataUrl: null,
-        imageName: null,
-        createdAt: new Date(Date.now() - 1000 * 60 * 95).toISOString(),
+        name: '雞腿便當飯吃一半、茶葉蛋兩顆、無糖拿鐵',
+        kcal: 935,
+        protein: 54,
+        sourceText: '中午雞腿便當飯吃一半、茶葉蛋兩顆、無糖拿鐵',
+        createdAt: `${todayKey}T12:45:00`,
       },
       {
-        id: createId('pend'),
+        id: createId('ent'),
         date: todayKey,
-        rawText: '練後 7-11 舒肥雞胸肉＋無糖豆漿，今天有重訓',
-        weightKg: null,
-        trained: true,
-        stepsMet: true,
-        imageDataUrl: null,
-        imageName: null,
-        createdAt: new Date(Date.now() - 1000 * 60 * 18).toISOString(),
-      },
-    ];
+        name: '7-11 舒肥雞胸肉、無糖豆漿',
+        kcal: 265,
+        protein: 40,
+        sourceText: '練後 7-11 舒肥雞胸肉＋無糖豆漿，今天有重訓',
+        createdAt: `${todayKey}T18:20:00`,
+      }
+    );
 
     const analysisHistory = [
       {
@@ -189,7 +188,7 @@
         avgDailyKcal: 1924,
         estimatedTdee: 2418,
         recommendedWeeklyBudget: 13650,
-        summary: '上週 7 日趨勢體重穩定下降 0.45 kg（即使第 7 天聚餐隔天短暫上升 0.3 kg，平滑線依然往下）。蛋白質達標率 5/7 天，維持目前週預算節奏即可。',
+        summary: '上週 7 日移動平均體重變化 -0.45 kg，平均每日攝取 1,924 kcal，估算每日 TDEE 約 2,418 kcal。蛋白質達標 5/7 天。',
       },
     ];
 
@@ -201,16 +200,19 @@
         dailyProteinFloor: 130,
         weeklyTrainingTarget: 3,
         dailyStepTarget: 8000,
-        scheduleCadence: 'weekly_sun',
+        scheduleCadence: 'immediate',
         aiProvider: 'demo',
         aiBaseUrl: AI_DEFAULTS.demo.baseUrl,
         aiModel: AI_DEFAULTS.demo.model,
         aiApiKey: '',
         aiTemperature: 0.2,
       },
+      scheduler: {
+        lastAutoRunAt: new Date().toISOString(),
+      },
       dailyLogs,
       entries,
-      pendingUploads,
+      pendingUploads: [],
       analysisHistory,
     };
   }
@@ -219,6 +221,9 @@
     const settings = existingSettings ? { ...existingSettings } : createDemoState().settings;
     return {
       settings,
+      scheduler: {
+        lastAutoRunAt: new Date().toISOString(),
+      },
       dailyLogs: {},
       entries: [],
       pendingUploads: [],
@@ -234,6 +239,16 @@
       if (!parsed || typeof parsed !== 'object' || !parsed.settings) {
         return createDemoState();
       }
+      if (!parsed.scheduler || !parsed.scheduler.lastAutoRunAt) {
+        parsed.scheduler = { lastAutoRunAt: new Date().toISOString() };
+      }
+      if (!SCHEDULE_LABELS[parsed.settings.scheduleCadence]) {
+        parsed.settings.scheduleCadence = 'immediate';
+      }
+      if (!Array.isArray(parsed.pendingUploads)) parsed.pendingUploads = [];
+      if (!Array.isArray(parsed.entries)) parsed.entries = [];
+      if (!Array.isArray(parsed.analysisHistory)) parsed.analysisHistory = [];
+      if (!parsed.dailyLogs || typeof parsed.dailyLogs !== 'object') parsed.dailyLogs = {};
       return parsed;
     } catch {
       return createDemoState();
@@ -667,8 +682,8 @@
     return processedCount;
   }
 
-  // ---------- Pure-Data Weekly Judge ----------
-  async function runWeeklyJudgeAndAnalyze() {
+  // ---------- Weekly Statistics & TDEE Estimation ----------
+  async function runWeeklySummaryAndAnalyze({ silent = false } = {}) {
     const analyzeCount = await analyzePendingUploads();
     const summaryRows = computeDailySummaryMap();
     const metrics = computeJudgeMetrics(summaryRows);
@@ -677,7 +692,7 @@
 
     if (state.settings.aiProvider !== 'demo') {
       const prompt = [
-        '請用繁體中文、客觀平靜、不製造焦慮的運動科學語氣，根據以下 7 日數據寫一段 2-3 句的純數據週評審總結，回傳 JSON {"summary": "..."}：',
+        '請用繁體中文、中性客觀的語氣，根據以下 7 日數據撰寫 2 至 3 句統計摘要，僅陳述攝取熱量、體重趨勢與 TDEE 估算變化，不加情緒安慰或激勵語句，回傳 JSON {"summary": "..."}：',
         JSON.stringify(metrics),
       ].join('\n');
       try {
@@ -704,19 +719,21 @@
     saveState();
     renderAll();
 
-    const prefix = analyzeCount > 0 ? `已一併分析 ${analyzeCount} 筆待處理紀錄，` : '';
-    showToast(`${prefix}完成純數據週評審與趨勢更新。`);
+    if (!silent) {
+      const prefix = analyzeCount > 0 ? `已整理 ${analyzeCount} 筆紀錄，` : '';
+      showToast(`${prefix}已更新本週統計與 TDEE 估算。`);
+    }
   }
 
   function buildObjectiveVerdictText(m) {
     const sign = m.trendDeltaKg > 0 ? '+' : '';
     const direction = m.trendDeltaKg <= -0.2
-      ? '7 日平滑趨勢穩定下行，目前熱量赤字有效。'
+      ? '近 7 日移動平均體重呈下降趨勢。'
       : m.trendDeltaKg <= 0.1
-        ? '7 日趨勢接近持平（可能包含飲食鈉含量或水分波動），建議依推算 TDEE 微調下週預算。'
-        : '7 日平滑趨勢微幅上升，建議直接套用下方校準後的週預算，不需自責或額外加罰運動。';
+        ? '近 7 日移動平均體重接近持平。'
+        : '近 7 日移動平均體重呈微幅上升。';
 
-    return `近 ${m.daysSpan} 日趨勢體重變化 ${sign}${m.trendDeltaKg} kg，日均攝取 ${m.avgIntake} kcal，推算真實 TDEE 約 ${m.estimatedTdee} kcal/日。${direction} 蛋白質達標 ${m.proteinHits}/7 天、重訓保底 ${m.trainingHits}/${state.settings.weeklyTrainingTarget} 次。`;
+    return `近 ${m.daysSpan} 日移動平均體重變化 ${sign}${m.trendDeltaKg} kg，日均攝取 ${m.avgIntake} kcal，估算每日 TDEE 約 ${m.estimatedTdee} kcal。${direction}蛋白質達標 ${m.proteinHits}/7 天、重訓 ${m.trainingHits}/${state.settings.weeklyTrainingTarget} 次。`;
   }
 
   // ---------- Interactive SVG Time-Series Chart Renderer ----------
@@ -928,9 +945,33 @@
 
   function renderHeaderAndNav() {
     const count = state.pendingUploads.length;
-    document.getElementById('nav-pending-count').textContent = String(count);
+    const cadence = state.settings.scheduleCadence;
+    const navBadge = document.getElementById('nav-pending-count');
+    const headerPending = document.getElementById('header-pending-pill');
+    const saveAndAnalyzeBtn = document.getElementById('save-and-analyze-btn');
+
     document.getElementById('inbox-count-pill').textContent = String(count);
-    document.getElementById('header-pending-pill').textContent = `${count} 筆待分析`;
+
+    // Low-interruption mode: hide nagging count badges in automatic modes
+    if (cadence === 'immediate' || count === 0) {
+      navBadge.hidden = true;
+    } else {
+      navBadge.hidden = cadence !== 'manual_only';
+      navBadge.textContent = String(count);
+    }
+
+    if (cadence === 'immediate') {
+      headerPending.hidden = true;
+      if (saveAndAnalyzeBtn) saveAndAnalyzeBtn.hidden = true;
+    } else if (cadence === 'manual_only') {
+      headerPending.hidden = count === 0;
+      headerPending.textContent = `待整理 ${count} 筆`;
+      if (saveAndAnalyzeBtn) saveAndAnalyzeBtn.hidden = false;
+    } else {
+      headerPending.hidden = false;
+      headerPending.textContent = formatNextScheduleLabel(cadence, state.scheduler?.lastAutoRunAt);
+      if (saveAndAnalyzeBtn) saveAndAnalyzeBtn.hidden = false;
+    }
 
     const engineInfo = AI_DEFAULTS[state.settings.aiProvider] || AI_DEFAULTS.demo;
     document.getElementById('header-engine-pill').textContent = engineInfo.label;
@@ -944,7 +985,7 @@
     const bmiStr = latestWeight ? ` · BMI ${(latestWeight.weightKg / (heightM * heightM)).toFixed(1)}` : '';
     document.getElementById('header-cycle-label').textContent = `週預算 ${state.settings.weeklyKcalBudget.toLocaleString()} kcal${bmiStr}`;
     document.getElementById('today-date-label').textContent = `今天 ${formatShortDate(getLocalDateKey(0))}`;
-    document.getElementById('schedule-status-text').textContent = `排程設定：${SCHEDULE_LABELS[state.settings.scheduleCadence] || SCHEDULE_LABELS.weekly_sun}`;
+    document.getElementById('schedule-status-text').textContent = formatNextScheduleLabel(cadence, state.scheduler?.lastAutoRunAt);
   }
 
   function renderStatusStrip(weekly) {
@@ -960,9 +1001,9 @@
     const isRebalancing = weekly.todayAllowance < weekly.dailyTargetAvg - 120 || weekly.remainingWeekly < 0;
     barEl.classList.toggle('is-ochre', isRebalancing);
     tagEl.classList.toggle('is-rebalance', isRebalancing);
-    tagEl.textContent = isRebalancing ? '動態均攤調整中' : '節奏穩定';
+    tagEl.textContent = isRebalancing ? '依本週剩餘天數均攤' : '符合目標';
 
-    footEl.textContent = `本週剩餘 ${weekly.remainingDaysCount} 天 · 今日額度約 ${weekly.todayAllowance.toLocaleString()} kcal（已吃 ${weekly.todayKcal}）`;
+    footEl.textContent = `本週剩餘 ${weekly.remainingDaysCount} 天 · 今日建議額度 ${weekly.todayAllowance.toLocaleString()} kcal（已攝取 ${weekly.todayKcal}）`;
 
     // Protein card
     const protPct = clamp((weekly.todayProtein / weekly.proteinFloor) * 100, 0, 100);
@@ -972,9 +1013,9 @@
     const hitProtein = weekly.todayProtein >= weekly.proteinFloor;
     protTag.textContent = hitProtein ? '今日已達標' : `還差 ${Math.max(0, weekly.proteinFloor - weekly.todayProtein)} g`;
     protTag.classList.toggle('is-rebalance', !hitProtein && weekly.todayKcal > 0);
-    document.getElementById('today-kcal-foot').textContent = `今日已分析攝取：${weekly.todayKcal.toLocaleString()} kcal`;
+    document.getElementById('today-kcal-foot').textContent = `今日已計算：${weekly.todayKcal.toLocaleString()} kcal`;
 
-    // Activity baseline card
+    // Activity target card
     document.getElementById('weekly-training-count').textContent = `重訓 ${weekly.trainingCount} / ${state.settings.weeklyTrainingTarget} 次`;
     document.getElementById('weekly-steps-count').textContent = `本週步數達標：${weekly.stepsCount} / 7 天（目標 ${state.settings.dailyStepTarget.toLocaleString()} 步）`;
     document.getElementById('toggle-today-training').setAttribute('aria-pressed', String(weekly.todayTrained));
@@ -982,15 +1023,16 @@
   }
 
   function renderPendingQueue() {
+    const card = document.getElementById('pending-queue-card');
     const list = document.getElementById('pending-list');
-    const empty = document.getElementById('pending-empty-msg');
     const analyzeBtn = document.getElementById('analyze-all-btn');
     list.innerHTML = '';
 
     const items = state.pendingUploads;
+    if (card) card.hidden = items.length === 0;
     analyzeBtn.disabled = items.length === 0;
-    analyzeBtn.textContent = items.length > 0 ? `現在分析全部 (${items.length} 筆)` : '目前無待分析';
-    empty.hidden = items.length > 0;
+    analyzeBtn.textContent = items.length > 0 ? `立即整理 (${items.length} 筆)` : '立即整理';
+    if (items.length === 0) return;
 
     for (const item of items) {
       const li = document.createElement('li');
@@ -1027,7 +1069,7 @@
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'icon-delete';
-      delBtn.setAttribute('aria-label', '刪除這筆待分析紀錄');
+      delBtn.setAttribute('aria-label', '刪除這筆待整理紀錄');
       delBtn.textContent = '×';
       delBtn.addEventListener('click', () => {
         state.pendingUploads = state.pendingUploads.filter((u) => u.id !== item.id);
@@ -1061,7 +1103,7 @@
       name.textContent = entry.name;
       const src = document.createElement('div');
       src.className = 'entry-source';
-      src.textContent = entry.sourceText && entry.sourceText !== entry.name ? `來自：${entry.sourceText}` : '已入帳項目';
+      src.textContent = entry.sourceText && entry.sourceText !== entry.name ? `原始輸入：${entry.sourceText}` : '已記錄';
       main.appendChild(name);
       main.appendChild(src);
 
@@ -1132,8 +1174,8 @@
       applyBtn.disabled = false;
       applyBtn.dataset.budget = String(latestReview.recommendedWeeklyBudget);
     } else {
-      document.getElementById('verdict-timestamp').textContent = '尚未產生評審';
-      document.getElementById('verdict-summary').textContent = '點擊右上角「立即執行分析 & 週評審」，系統會自動把待分析紀錄併入圖表並算出推算 TDEE。';
+      document.getElementById('verdict-timestamp').textContent = '尚無紀錄';
+      document.getElementById('verdict-summary').textContent = '點擊「更新本週統計」依近 7 日數據產生摘要與 TDEE 估算。';
       document.getElementById('verdict-recommendation').textContent = `目前推算建議：${metrics.recommendedWeeklyBudget.toLocaleString()} kcal`;
       applyBtn.disabled = false;
       applyBtn.dataset.budget = String(metrics.recommendedWeeklyBudget);
@@ -1148,7 +1190,7 @@
       const head = document.createElement('div');
       head.className = 'history-item-head tabular-nums';
       const hSign = h.trendDeltaKg > 0 ? '+' : '';
-      head.innerHTML = `<span>${formatTimestamp(h.createdAt)}</span><span>趨勢 ${hSign}${h.trendDeltaKg} kg · 推算 TDEE ${h.estimatedTdee} kcal</span>`;
+      head.innerHTML = `<span>${formatTimestamp(h.createdAt)}</span><span>趨勢 ${hSign}${h.trendDeltaKg} kg · 估算 TDEE ${h.estimatedTdee} kcal</span>`;
 
       const body = document.createElement('p');
       body.className = 'history-item-body';
@@ -1265,8 +1307,8 @@
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    // Example chips
-    document.querySelectorAll('.example-chip').forEach((chip) => {
+    // Example chips (scoped strictly to upload panel)
+    document.querySelectorAll('#panel-upload .example-chip[data-example]').forEach((chip) => {
       chip.addEventListener('click', () => {
         const ta = document.getElementById('raw-text-input');
         ta.value = chip.dataset.example || '';
@@ -1304,14 +1346,14 @@
 
     document.getElementById('clear-photo-btn').addEventListener('click', clearPendingPhoto);
 
-    // Queue raw upload
-    async function handleDropSubmit(analyzeImmediately) {
+    // Queue or immediate record
+    async function handleDropSubmit(forceAnalyze = false) {
       const rawText = document.getElementById('raw-text-input').value.trim();
       const quickWeightStr = document.getElementById('quick-weight-input').value.trim();
       const weightKg = quickWeightStr ? Number(quickWeightStr) : null;
 
       if (!rawText && !pendingPhoto && !weightKg) {
-        showToast('隨便輸入一句話、填體重，或附一張照片就可以存起來！');
+        showToast('請輸入文字、體重或上傳照片。');
         return;
       }
 
@@ -1334,13 +1376,14 @@
       document.getElementById('quick-weight-input').value = '';
       clearPendingPhoto();
 
-      if (analyzeImmediately) {
+      const shouldAnalyzeNow = forceAnalyze || state.settings.scheduleCadence === 'immediate';
+      if (shouldAnalyzeNow) {
         await analyzePendingUploads([newUpload.id]);
         renderAll();
-        showToast('已解析並即時更新今日額度與趨勢圖！');
+        showToast('已儲存並更新今日統計。');
       } else {
         renderAll();
-        showToast('已無腦存進待分析佇列，繼續忙你的事吧。');
+        showToast('已暫存，將於下次排程自動整理。');
       }
     }
 
@@ -1357,10 +1400,10 @@
     document.getElementById('analyze-all-btn').addEventListener('click', async () => {
       const btn = document.getElementById('analyze-all-btn');
       btn.disabled = true;
-      btn.textContent = '分析中...';
+      btn.textContent = '整理中...';
       const count = await analyzePendingUploads();
       renderAll();
-      showToast(`已批次解析 ${count} 筆紀錄並更新圖表！`);
+      showToast(`已整理 ${count} 筆紀錄並更新圖表。`);
     });
 
     // Today activity toggles
@@ -1377,29 +1420,29 @@
     document.getElementById('toggle-today-training').addEventListener('click', () => toggleTodayBaseline('trained'));
     document.getElementById('toggle-today-steps').addEventListener('click', () => toggleTodayBaseline('stepsMet'));
 
-    // Range switcher
-    document.querySelectorAll('.range-btn').forEach((btn) => {
+    // Range switcher (scoped strictly to trends panel)
+    document.querySelectorAll('#panel-trends .range-btn[data-range]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeRange = btn.dataset.range;
-        document.querySelectorAll('.range-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+        document.querySelectorAll('#panel-trends .range-btn[data-range]').forEach((b) => b.classList.toggle('is-active', b === btn));
         const rows = computeDailySummaryMap();
         renderTrendsTab(rows, computeWeeklyStatus(rows));
       });
     });
 
-    // Judge & apply budget
-    document.getElementById('run-judge-btn').addEventListener('click', runWeeklyJudgeAndAnalyze);
+    // Weekly summary & apply budget
+    document.getElementById('run-judge-btn').addEventListener('click', () => runWeeklySummaryAndAnalyze({ silent: false }));
     document.getElementById('apply-budget-btn').addEventListener('click', (e) => {
       const nextBudget = Number(e.currentTarget.dataset.budget);
       if (!nextBudget) return;
       state.settings.weeklyKcalBudget = nextBudget;
       saveState();
       renderAll();
-      showToast(`已套用新週預算：${nextBudget.toLocaleString()} kcal / 週`);
+      showToast(`已套用週預算：${nextBudget.toLocaleString()} kcal / 週`);
     });
 
     // Settings forms
-    document.getElementById('targets-form').addEventListener('submit', (e) => {
+    document.getElementById('targets-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       state.settings.heightCm = Number(document.getElementById('set-height').value) || 175;
       state.settings.targetWeeklyLossKg = Number(document.getElementById('set-loss-rate').value) || 0.4;
@@ -1409,6 +1452,9 @@
       state.settings.dailyStepTarget = Number(document.getElementById('set-step-target').value) || 8000;
       state.settings.scheduleCadence = document.getElementById('set-schedule-cadence').value;
       saveState();
+      if (state.settings.scheduleCadence === 'immediate' && state.pendingUploads.length > 0) {
+        await analyzePendingUploads();
+      }
       renderAll();
       showToast('已儲存目標與排程設定。');
     });
@@ -1440,7 +1486,7 @@
       state.settings.aiTemperature = Number(document.getElementById('set-ai-temp').value);
       saveState();
       renderAll();
-      showToast('已儲存 AI 引擎設定。');
+      showToast('已儲存解析設定。');
     });
 
     // Data controls & native <dialog>
@@ -1448,7 +1494,7 @@
       state = createDemoState();
       saveState();
       renderAll();
-      showToast('已重置為 21 天完整 Demo 數據。');
+      showToast('已重置為 21 天範例資料。');
     });
 
     document.getElementById('export-json-btn').addEventListener('click', () => {
@@ -1496,7 +1542,91 @@
       saveState();
       clearDialog.close();
       renderAll();
-      showToast('已清空示範資料，可從今天開始紀錄！');
+      showToast('已清空資料。');
+    });
+  }
+
+  // ---------- Low-Interruption Auto-Scheduler ----------
+  let schedulerBusy = false;
+
+  function getNextScheduledTime(cadence, lastRunIso) {
+    if (cadence === 'immediate') return new Date(0);
+    if (cadence === 'manual_only') return null;
+
+    const last = new Date(lastRunIso || Date.now());
+    if (Number.isNaN(last.getTime())) return null;
+
+    if (cadence === 'daily_22') {
+      const next = new Date(last);
+      next.setHours(22, 0, 0, 0);
+      if (next <= last) next.setDate(next.getDate() + 1);
+      return next;
+    }
+
+    if (cadence === 'every_3_days') {
+      return new Date(last.getTime() + 3 * 24 * 60 * 60 * 1000);
+    }
+
+    if (cadence === 'weekly_sun') {
+      const next = new Date(last);
+      const daysUntilSun = (7 - next.getDay()) % 7;
+      next.setDate(next.getDate() + daysUntilSun);
+      next.setHours(21, 0, 0, 0);
+      if (next <= last) next.setDate(next.getDate() + 7);
+      return next;
+    }
+
+    return null;
+  }
+
+  function formatNextScheduleLabel(cadence, lastRunIso) {
+    if (cadence === 'immediate') return '儲存時立即計算';
+    if (cadence === 'manual_only') return '僅手動整理';
+    const next = getNextScheduledTime(cadence, lastRunIso);
+    if (!next) return SCHEDULE_LABELS[cadence] || '';
+    const m = next.getMonth() + 1;
+    const d = next.getDate();
+    const hh = String(next.getHours()).padStart(2, '0');
+    const mm = String(next.getMinutes()).padStart(2, '0');
+    return `下次自動整理：${m}/${d} ${hh}:${mm}`;
+  }
+
+  async function runAutoScheduleIfDue() {
+    const cadence = state.settings.scheduleCadence;
+    if (cadence === 'manual_only' || schedulerBusy) return;
+
+    const now = new Date();
+    const nextRun = getNextScheduledTime(cadence, state.scheduler?.lastAutoRunAt);
+    if (!nextRun || now < nextRun) return;
+
+    const hasPending = state.pendingUploads.length > 0;
+    const needWeeklySummary = cadence === 'weekly_sun';
+    if (!hasPending && !needWeeklySummary) {
+      state.scheduler = { lastAutoRunAt: now.toISOString() };
+      saveState();
+      return;
+    }
+
+    schedulerBusy = true;
+    try {
+      if (needWeeklySummary) {
+        await runWeeklySummaryAndAnalyze({ silent: true });
+      } else if (hasPending) {
+        await analyzePendingUploads();
+      }
+      state.scheduler = { lastAutoRunAt: now.toISOString() };
+      saveState();
+      renderAll();
+    } finally {
+      schedulerBusy = false;
+    }
+  }
+
+  function initAutoScheduler() {
+    runAutoScheduleIfDue();
+    setInterval(runAutoScheduleIfDue, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') runAutoScheduleIfDue();
     });
   }
 
@@ -1510,12 +1640,23 @@
     renderAll();
   }
 
-  window.BodyAutopilotBridge = {
-    markTodayTrained,
-    showToast,
-  };
+  if (typeof window !== 'undefined') {
+    window.BodyAutopilotBridge = {
+      markTodayTrained,
+      showToast,
+    };
+  }
 
-  // Boot
-  bindEvents();
-  renderAll();
+  // Boot (browser) or export scheduler helpers (Node unit tests)
+  if (typeof document !== 'undefined') {
+    bindEvents();
+    renderAll();
+    initAutoScheduler();
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      getNextScheduledTime,
+      formatNextScheduleLabel,
+    };
+  }
 })();

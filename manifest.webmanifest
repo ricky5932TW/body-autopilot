@@ -1,7 +1,7 @@
 {
-  "name": "Body Autopilot — 個人減脂與重訓自動駕駛",
+  "name": "Body Autopilot — 飲食與重訓紀錄",
   "short_name": "Body Autopilot",
-  "description": "無腦紀錄、定時／隨選分析、7日EMA趨勢裁判與組中即時重訓念動輔助。",
+  "description": "紀錄飲食、體重與重訓，提供熱量計算、7 日 EMA 趨勢、TDEE 估算與重訓軌跡／慣性感測。",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
