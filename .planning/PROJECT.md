@@ -15,23 +15,26 @@
 - ✓ 無腦上傳與待分析佇列（文字／照片／體重，支援排程標記與一鍵分析） — `v0.1-demo`
 - ✓ 彈性週熱量預算自動重分配 ＋ 每日蛋白質與運動保底不扣吃回卡 — `v0.1-demo`
 - ✓ 7 日 EMA 體重趨勢圖表 ＋ MacroFactor 風格真實 TDEE 估算裁判 — `v0.1-demo`
-- ✓ 重訓儀三大模組：自由重量軌跡追蹤、組中即時肌肉念動協助（MediaPipe Pose ＋ 慣性耳機雙模式）、4 階段節拍器 — `v0.1-demo`
 - ✓ 單一設定來源與透明推理參數預覽（Demo 本機字典 / Gemini API / OpenAI-Compatible） — `v0.1-demo`
+- ✓ 重訓儀追蹤與感測引擎重構：PyrLK 光流槓鈴軌跡追蹤（支援前後鏡頭切換、衰減中心線與加速度著色）、自適應加速度計 ＋ RecoFit DSP 分段 ＋ 示範樣板評分（移除 MediaPipe 與預設動作清單） — `v0.2-trainer-sync`
+- ✓ 前端 GIF 動作歸檔（Median-Cut 量化 ＋ Floyd-Steinberg 抖動 ＋ 日期戳記） — `v0.2-trainer-sync`
+- ✓ 本地優先模式與快速 AI 切換 ＋ 自動排程器（Auto-Scheduler） — `v0.2-trainer-sync`
+- ✓ 輕量雲端狀態同步（Vercel Private Blob `/api/state`） — `v0.2-trainer-sync`
 
 ### Active
 
-- [ ] **Phase 1**: 部署靜態版至 HTTPS（Vercel）並釘選為手機 PWA，帶進健身房實測 2–3 天驗證真實痛點
-- [ ] **Phase 2**: 升級 Next.js App Router ＋ Turso／Supabase 雲端儲存 ＋ 後端定時 Cron 與安全 AI API Route
+- [ ] **Phase 1**: 確認 Vercel HTTPS（含 `BLOB_READ_WRITE_TOKEN`）部署並釘選為手機 PWA，帶進健身房實測 2–3 天驗證新版 PyrLK ＋ 加速度計引擎與真實痛點
+- [ ] **Phase 2**: 狀態持久化已先以 Vercel Private Blob 落地輕量版，後續視資料規模決定是否遷移至 Turso／Supabase，並實作後端定時 Cron 與安全 AI API Route
 
 ### Out of Scope
 
-- 外接硬體 sEMG 肌電貼片整合 — 手機瀏覽器不具備硬體驅動且加重配戴負擔，改用姿態骨架與慣性／速度代理指標
+- 外接硬體 sEMG 肌電貼片整合 — 手機瀏覽器不具備硬體驅動且加重配戴負擔，改用光流軌跡與慣性／速度代理指標
 - 強迫每日手動精算克數與社群排行榜 — 違背減輕焦慮與無腦執行初衷
 
 ## Context
 
 - 使用者為個人減脂與自由重量訓練者（BMI ~25），目標是消除日常算熱量與外觀評價的心理耗損。
-- 已完成本地零建置純前端原型 `v0.1-demo`（`index.html`、`styles.css`、`app.js`、`trainer.js`），並在 `390x844` 手機視窗通過瀏覽器互動驗證。
+- 已從 `v0.1-demo` 演進至 `v0.2-trainer-sync`，新增 `barpath-tracker.js`、`signal-template.js`、`gif-encoder.js` 與 `api/state.mjs`（`@vercel/blob`）。
 - 關鍵瀏覽器限制：手機實機的 WebRTC 相機（`getUserMedia`）與 iOS `DeviceMotionEvent.requestPermission()` 強制要求 HTTPS 安全來源，必須透過 Vercel 等 HTTPS 網址才能實機測試。
 
 ## Constraints
@@ -46,8 +49,9 @@
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
 | 手機優先單欄殼層（max-width 460px） | 健身房單手操作與隨時丟紀錄為主場景 | ✓ Good |
-| 肌肉念動改為雙模式組中即時耳機介入 | 組前打勾／組後自評無法在發力當下糾正代償 | ✓ Good |
-| 先靜態部署 HTTPS 實測再建 Next.js 後端 | 避免未經健身房實測即過度開發資料庫與排程 | — Pending |
+| 以 PyrLK 光流 ＋ 自適應加速度計／RecoFit DSP 取代 MediaPipe 與預設動作清單 | 降低手機端運算與架設門檻，並以示範樣板評分與 GIF 歸檔支援任意自由重量動作 | ✓ Good |
+| 先以 Vercel Private Blob (`/api/state`) 落地輕量雲端同步 | 讓跨裝置狀態同步先行可用，後續視資料規模再決定是否升級 Turso／Supabase | ✓ Good |
+| 先靜態部署 HTTPS 實測再建完整後端 Cron 與 AI 路由 | 避免未經健身房實測即過度開發資料庫與排程 | — Pending |
 
 ---
-*Last updated: 2026-12-15 after v0.1-demo milestone & GSD initialization*
+*Last updated: 2026-12-16 after v0.2-trainer-sync milestone*

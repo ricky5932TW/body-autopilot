@@ -7,15 +7,15 @@
 
 ### Phase 1: HTTPS Deployment & Real-Gym Validation
 
-- [ ] **DEPLOY-01**: User can access the app over Vercel HTTPS and install it to the mobile home screen via Web App Manifest
+- [ ] **DEPLOY-01**: User can access the app over Vercel HTTPS (with `BLOB_READ_WRITE_TOKEN` configured for `/api/state`) and install it to the mobile home screen via Web App Manifest (`origin` repo `ricky5932TW/body-autopilot` linked; pending Vercel live check)
 - [ ] **DEPLOY-02**: Browser permissions (`camera`, `accelerometer`, `gyroscope`) work on real mobile devices (iOS Safari / Android Chrome) over HTTPS
-- [ ] **GYM-01**: Validate Mode A (MediaPipe Pose) camera placement, FPS stability, and Bluetooth earphone audio interrupt latency in real gym lighting
-- [ ] **GYM-02**: Validate Mode B (`DeviceMotionEvent` + turnaround/runaway voice cues) accuracy when mounted on body/bench/bar
-- [ ] **GYM-03**: Audit real-world Taiwan dining parser gaps and most frequently used strength exercises from 2–3 days of usage
+- [ ] **GYM-01**: Validate PyrLK optical-flow bar-path tracking, front/rear camera switching, FPS stability, and GIF archive (Median-Cut + Floyd-Steinberg + date stamp) in real gym lighting
+- [ ] **GYM-02**: Validate adaptive accelerometer + RecoFit DSP segmentation + demo template scoring and turnaround/runaway voice cues when mounted on body/bench/bar
+- [ ] **GYM-03**: Audit real-world Taiwan dining parser gaps and free-weight training workflow friction from 2–3 days of usage
 
 ### Phase 2: Cloud Sync, Secure AI Routes & Scheduled Analysis
 
-- [ ] **CLOUD-01**: Persist daily uploads, weight logs, judge verdicts, and trainer sets in cloud database (Turso or Supabase) across phone/desktop
+- [ ] **CLOUD-01**: *(Partial — MVP shipped in `v0.2-trainer-sync` via Vercel Private Blob `/api/state` using `@vercel/blob ^2.9.0`)* Persist daily uploads, weight logs, judge verdicts, and trainer sets across phone/desktop; evaluate full relational database migration (Turso or Supabase) as data grows
 - [ ] **CLOUD-02**: Execute scheduled background batch analysis (Vercel Cron / scheduled worker) on pending queue according to user cadence setting
 - [ ] **CLOUD-03**: Move Gemini and OpenAI-Compatible requests to server-side API routes without exposing user secrets in `localStorage` while preserving transparent parameter preview and zero hidden overrides
 - [ ] **CLOUD-04**: Support multimodal meal photo + raw text parsing end-to-end via server AI route
@@ -23,7 +23,7 @@
 ## v2 Requirements
 
 - **EXPORT-01**: Weekly PDF/Markdown summary export for long-term cut/bulk cycles
-- **CUSTOM-01**: User-defined custom exercise presets with configurable target/trap compensation rules
+- **CUSTOM-01**: User-defined custom exercise templates and configurable feedback rules
 
 ## Out of Scope
 
@@ -41,7 +41,7 @@
 | GYM-01 | Phase 1 | Pending |
 | GYM-02 | Phase 1 | Pending |
 | GYM-03 | Phase 1 | Pending |
-| CLOUD-01 | Phase 2 | Pending |
+| CLOUD-01 | Phase 2 | Partial (Private Blob MVP) |
 | CLOUD-02 | Phase 2 | Pending |
 | CLOUD-03 | Phase 2 | Pending |
 | CLOUD-04 | Phase 2 | Pending |
@@ -53,4 +53,4 @@
 
 ---
 *Requirements defined: 2026-12-15*
-*Last updated: 2026-12-15 after initial GSD setup*
+*Last updated: 2026-12-16 after v0.2-trainer-sync milestone*
