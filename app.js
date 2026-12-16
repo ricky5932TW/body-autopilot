@@ -3,8 +3,17 @@
 
   const STORAGE_KEY = 'body_autopilot_v2';
   const TRAIN_STORAGE_KEY = 'body_autopilot_train_v1';
+  const TEMPLATE_STORAGE_KEY = 'body_autopilot_templates_v1';
   const CLOUD_API_URL = '/api/state';
+  const MMC_CONFIG_DEBOUNCE_MS = 400;
   const KCAL_PER_KG = 7700;
+
+  const DEFAULT_MMC_CONFIG = Object.freeze({
+    kStrict: 2.5,
+    maxExceedPct: 20,
+    maxLogJerk: 0.45,
+    phaseOrder: 'con_first',
+  });
 
   const SCHEDULE_LABELS = {
     immediate: '儲存時立即計算',
@@ -110,6 +119,44 @@
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   }
 
+  function sanitizeMmcConfig(raw, base = DEFAULT_MMC_CONFIG) {
+    const fallback = base && typeof base === 'object' ? base : DEFAULT_MMC_CONFIG;
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const numOr = (val, min, max, fb) => {
+      if (val === null || val === undefined || val === '' || typeof val === 'boolean') return fb;
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fb;
+      return clamp(n, min, max);
+    };
+    const kStrict = Math.round(numOr(src.kStrict, 1.5, 4.0, fallback.kStrict) * 100) / 100;
+    const maxExceedPct = Math.round(numOr(src.maxExceedPct, 10, 40, fallback.maxExceedPct));
+    const maxLogJerk = Math.round(numOr(src.maxLogJerk, 0.15, 1.0, fallback.maxLogJerk) * 100) / 100;
+    const phaseOrder = src.phaseOrder === 'ecc_first' || src.phaseOrder === 'con_first'
+      ? src.phaseOrder
+      : (fallback.phaseOrder === 'ecc_first' ? 'ecc_first' : 'con_first');
+    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder };
+  }
+
+  function sanitizeTemplates(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { barpath: null, mmc: null };
+    }
+    return {
+      barpath: raw.barpath && typeof raw.barpath === 'object' && !Array.isArray(raw.barpath) ? raw.barpath : null,
+      mmc: raw.mmc && typeof raw.mmc === 'object' && !Array.isArray(raw.mmc) ? raw.mmc : null,
+    };
+  }
+
+  function isDefaultMmcConfig(cfg) {
+    const c = sanitizeMmcConfig(cfg);
+    return (
+      c.kStrict === DEFAULT_MMC_CONFIG.kStrict &&
+      c.maxExceedPct === DEFAULT_MMC_CONFIG.maxExceedPct &&
+      c.maxLogJerk === DEFAULT_MMC_CONFIG.maxLogJerk &&
+      c.phaseOrder === DEFAULT_MMC_CONFIG.phaseOrder
+    );
+  }
+
   // ---------- Default & Seed Dataset ----------
   function createDefaultSettings() {
     return {
@@ -125,6 +172,7 @@
       aiModel: AI_DEFAULTS.demo.model,
       aiApiKey: '',
       aiTemperature: 0.2,
+      mmcConfig: { ...DEFAULT_MMC_CONFIG },
     };
   }
 
@@ -214,7 +262,9 @@
     return {
       isDemoData: true,
       updatedAt: null,
-      settings: existingSettings ? { ...existingSettings } : createDefaultSettings(),
+      settings: existingSettings
+        ? { ...existingSettings, mmcConfig: sanitizeMmcConfig(existingSettings.mmcConfig) }
+        : createDefaultSettings(),
       scheduler: {
         lastAutoRunAt: new Date().toISOString(),
       },
@@ -226,7 +276,9 @@
   }
 
   function createBlankState(existingSettings = null) {
-    const settings = existingSettings ? { ...existingSettings } : createDefaultSettings();
+    const settings = existingSettings
+      ? { ...existingSettings, mmcConfig: sanitizeMmcConfig(existingSettings.mmcConfig) }
+      : createDefaultSettings();
     return {
       isDemoData: false,
       updatedAt: null,
@@ -251,6 +303,7 @@
     if (!SCHEDULE_LABELS[parsed.settings.scheduleCadence]) {
       parsed.settings.scheduleCadence = 'immediate';
     }
+    parsed.settings.mmcConfig = sanitizeMmcConfig(parsed.settings.mmcConfig);
     if (!Array.isArray(parsed.pendingUploads)) parsed.pendingUploads = [];
     if (!Array.isArray(parsed.entries)) parsed.entries = [];
     if (!Array.isArray(parsed.analysisHistory)) parsed.analysisHistory = [];
@@ -1351,7 +1404,9 @@
 
   let toastTimer = null;
   function showToast(msg) {
+    if (typeof document === 'undefined') return;
     const el = document.getElementById('toast');
+    if (!el) return;
     el.textContent = msg;
     el.hidden = false;
     if (toastTimer) clearTimeout(toastTimer);
@@ -1819,6 +1874,8 @@
 
   // ---------- Vercel Blob Cloud Sync (Local-First) ----------
   let cloudSyncTimer = null;
+  let mmcConfigSyncTimer = null;
+  let mmcConfigSyncWaiters = [];
   let cloudAvailable = typeof window !== 'undefined' && window.location?.protocol !== 'file:';
   let cloudSyncInFlight = false;
 
@@ -1832,10 +1889,10 @@
     }
   }
 
-  function writeLocalTrainSets(list) {
+  function writeLocalTrainSets(list, { emitEvent = true } = {}) {
     try {
       localStorage.setItem(TRAIN_STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
-      if (typeof window !== 'undefined') {
+      if (emitEvent && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('body-autopilot:cloud-synced'));
       }
     } catch {
@@ -1843,13 +1900,99 @@
     }
   }
 
+  function readLocalTemplates() {
+    try {
+      const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
+      return sanitizeTemplates(raw ? JSON.parse(raw) : null);
+    } catch {
+      return { barpath: null, mmc: null };
+    }
+  }
+
+  function writeLocalTemplates(templates) {
+    try {
+      localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(sanitizeTemplates(templates)));
+    } catch {
+      // ignore quota error
+    }
+  }
+
+  function getMmcConfig() {
+    const normalized = sanitizeMmcConfig(state?.settings?.mmcConfig);
+    if (state && state.settings) {
+      state.settings.mmcConfig = normalized;
+    }
+    return { ...normalized };
+  }
+
+  function emitMmcConfigSynced(detail) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('body-autopilot:mmc-config-synced', { detail }));
+    }
+  }
+
+  function resolveMmcConfigWaiters(result) {
+    const waiters = mmcConfigSyncWaiters;
+    mmcConfigSyncWaiters = [];
+    for (const resolve of waiters) {
+      resolve(result);
+    }
+  }
+
+  function saveMmcConfig(partial) {
+    const current = getMmcConfig();
+    const merged = partial && typeof partial === 'object' ? { ...current, ...partial } : current;
+    const next = sanitizeMmcConfig(merged, current);
+    state.settings.mmcConfig = next;
+    saveState({ skipCloud: true });
+
+    if (!cloudAvailable) {
+      const localResult = {
+        ok: true,
+        mode: 'local',
+        syncedAt: state.updatedAt,
+        config: { ...next },
+      };
+      emitMmcConfigSynced(localResult);
+      return Promise.resolve(localResult);
+    }
+
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    if (mmcConfigSyncTimer) {
+      clearTimeout(mmcConfigSyncTimer);
+      mmcConfigSyncTimer = null;
+    }
+
+    return new Promise((resolve) => {
+      mmcConfigSyncWaiters.push(resolve);
+      mmcConfigSyncTimer = setTimeout(async () => {
+        mmcConfigSyncTimer = null;
+        const ok = await pushCloudState();
+        const result = {
+          ok,
+          mode: ok ? 'cloud' : (cloudAvailable ? 'error' : 'local'),
+          syncedAt: ok ? state.updatedAt : null,
+          config: getMmcConfig(),
+        };
+        emitMmcConfigSynced(result);
+        resolveMmcConfigWaiters(result);
+      }, MMC_CONFIG_DEBOUNCE_MS);
+    });
+  }
+
   function hasMeaningfulLocalData() {
+    const templates = readLocalTemplates();
     return (
       !state.isDemoData &&
       (state.entries.length > 0 ||
         Object.keys(state.dailyLogs).length > 0 ||
         state.pendingUploads.length > 0 ||
-        readLocalTrainSets().length > 0)
+        readLocalTrainSets().length > 0 ||
+        Boolean(templates.barpath || templates.mmc) ||
+        !isDefaultMmcConfig(state.settings?.mmcConfig))
     );
   }
 
@@ -1860,6 +2003,7 @@
   }
 
   function setCloudSyncStatus(text, syncState = '') {
+    if (typeof document === 'undefined') return;
     const el = document.getElementById('cloud-sync-status');
     if (!el) return;
     el.textContent = text;
@@ -1876,11 +2020,14 @@
     const updatedAt = state.updatedAt || new Date().toISOString();
     state.updatedAt = updatedAt;
 
+    const mmcConfig = getMmcConfig();
     const body = JSON.stringify({
       version: 1,
       updatedAt,
       appState: state,
       trainSets: readLocalTrainSets(),
+      templates: readLocalTemplates(),
+      mmcConfig,
     });
 
     const fetchOpts = {
@@ -1924,6 +2071,7 @@
 
   function scheduleCloudSync() {
     if (!cloudAvailable) return;
+    if (mmcConfigSyncTimer) return;
     if (cloudSyncTimer) {
       clearTimeout(cloudSyncTimer);
     }
@@ -1989,12 +2137,30 @@
       if (cloudTs > localTs || (!hasMeaningfulLocalData() && cloudHasReal)) {
         if (cloudData.appState && typeof cloudData.appState === 'object') {
           const normalized = normalizeLoadedState(cloudData.appState);
+          if (cloudData.mmcConfig && typeof cloudData.mmcConfig === 'object') {
+            normalized.settings.mmcConfig = sanitizeMmcConfig(cloudData.mmcConfig, normalized.settings.mmcConfig);
+          }
           normalized.updatedAt = cloudData.updatedAt || new Date().toISOString();
           state = normalized;
           saveState({ skipCloud: true, skipTimestamp: true });
+        } else if (cloudData.mmcConfig && typeof cloudData.mmcConfig === 'object') {
+          state.settings.mmcConfig = sanitizeMmcConfig(cloudData.mmcConfig, state.settings.mmcConfig);
+          saveState({ skipCloud: true, skipTimestamp: true });
         }
         if (Array.isArray(cloudData.trainSets)) {
-          writeLocalTrainSets(cloudData.trainSets);
+          writeLocalTrainSets(cloudData.trainSets, { emitEvent: false });
+        }
+        if (cloudData.templates && typeof cloudData.templates === 'object') {
+          writeLocalTemplates(cloudData.templates);
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('body-autopilot:cloud-synced', {
+            detail: {
+              updatedAt: cloudData.updatedAt || state.updatedAt,
+              mmcConfig: getMmcConfig(),
+              templates: readLocalTemplates(),
+            },
+          }));
         }
         renderAll();
         setCloudSyncStatus(`雲端同步：已載入最新雲端資料（${formatSyncClock(cloudData.updatedAt)}）`, 'ok');
@@ -2094,10 +2260,28 @@
     setInterval(runAutoScheduleIfDue, 60000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
-        if (cloudSyncTimer) {
-          clearTimeout(cloudSyncTimer);
-          cloudSyncTimer = null;
-          pushCloudState({ keepalive: true });
+        if (cloudSyncTimer || mmcConfigSyncTimer) {
+          if (cloudSyncTimer) {
+            clearTimeout(cloudSyncTimer);
+            cloudSyncTimer = null;
+          }
+          const hadMmcPending = Boolean(mmcConfigSyncTimer);
+          if (mmcConfigSyncTimer) {
+            clearTimeout(mmcConfigSyncTimer);
+            mmcConfigSyncTimer = null;
+          }
+          pushCloudState({ keepalive: true }).then((ok) => {
+            if (hadMmcPending) {
+              const result = {
+                ok,
+                mode: ok ? 'cloud' : (cloudAvailable ? 'error' : 'local'),
+                syncedAt: ok ? state.updatedAt : null,
+                config: getMmcConfig(),
+              };
+              emitMmcConfigSynced(result);
+              resolveMmcConfigWaiters(result);
+            }
+          });
         }
       } else if (document.visibilityState === 'visible') {
         runAutoScheduleIfDue();
@@ -2121,6 +2305,8 @@
       markTodayTrained,
       showToast,
       scheduleCloudSync,
+      getMmcConfig,
+      saveMmcConfig,
     };
   }
 
@@ -2133,6 +2319,11 @@
   }
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+      DEFAULT_MMC_CONFIG,
+      sanitizeMmcConfig,
+      sanitizeTemplates,
+      getMmcConfig,
+      saveMmcConfig,
       getNextScheduledTime,
       formatNextScheduleLabel,
     };

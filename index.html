@@ -287,86 +287,193 @@
           <button type="button" class="btn btn-primary btn-block" id="save-set-btn">封存本組軌跡 (GIF)</button>
         </section>
 
-        <!-- SUB-PANEL 2: 慣性加速度即時輔助（純加速度計） -->
-        <section id="train-sub-mmc" class="card train-subpanel" aria-labelledby="mmc-heading" hidden>
-          <div class="card-head">
-            <div>
-              <h2 id="mmc-heading">慣性加速度即時輔助</h2>
-              <p class="card-desc">透過手機加速度計偵測動作節奏、離心衝擊與力竭掉速，並以語音提示。</p>
+        <!-- SUB-PANEL 2: 肌肉念動 MMC 模板與生物力學分析 -->
+        <section id="train-sub-mmc" class="card train-subpanel mmc-panel" aria-labelledby="mmc-exercise-label" hidden>
+          <!-- 1-Row Top Bar -->
+          <div class="mmc-topbar">
+            <div class="mmc-topbar-left">
+              <h2 id="mmc-exercise-label" class="mmc-exercise-title">未命名動作</h2>
+              <button
+                type="button"
+                class="mmc-tpl-pill tabular-nums"
+                id="mmc-template-pill"
+                aria-expanded="false"
+                aria-controls="mmc-template-menu"
+              >尚未建立模板 ▾</button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm mmc-settings-trigger"
+              id="mmc-settings-btn"
+              aria-expanded="false"
+              aria-controls="mmc-settings-drawer"
+            >⚙️ 閥值</button>
+          </div>
+
+          <!-- Compact Template Actions Popover / Inline Prompt -->
+          <div class="mmc-tpl-menu" id="mmc-template-menu" hidden>
+            <div class="mmc-tpl-menu-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="mmc-demo-start-btn">重新錄製示範組</button>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="mmc-demo-clear-btn" hidden>清除模板</button>
+            </div>
+          </div>
+          <div class="inline-hint mmc-no-tpl-hint" id="mmc-no-template-hint" hidden>
+            <span>尚未建立示範模板，請先錄製 2–5 下標準動作建立基準走廊。</span>
+          </div>
+
+          <!-- Glanceable High-Contrast Status Banner -->
+          <div id="mmc-live-banner" class="mmc-live-banner" data-state="idle" role="status" aria-live="polite">
+            <div class="mmc-banner-main">
+              <div class="mmc-banner-count tabular-nums" id="mmc-banner-reps">0 下</div>
+              <div class="mmc-banner-copy">
+                <span class="mmc-live-badge" id="mmc-live-badge">待機中</span>
+                <strong class="mmc-live-cue" id="mmc-live-cue">固定手機於手臂、胸口或器材上，點擊下方開始。</strong>
+              </div>
             </div>
           </div>
 
-          <div class="mmc-audio-row" role="group" aria-label="即時回饋設定">
-            <button type="button" class="toggle-chip" id="mmc-toggle-voice" aria-pressed="true">語音提示</button>
-            <button type="button" class="toggle-chip" id="mmc-toggle-sonify" aria-pressed="true">音效提示</button>
+          <!-- Primary Canvas with Top-Right View Toggle -->
+          <div class="canvas-shell mmc-canvas-shell">
+            <div class="mmc-canvas-toggle mode-pills" role="group" aria-label="畫布檢視模式">
+              <button type="button" class="range-btn is-active" id="mmc-view-template-btn" aria-pressed="true">模板</button>
+              <button type="button" class="range-btn" id="mmc-view-wave-btn" aria-pressed="false">即時波形</button>
+            </div>
+            <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="210" aria-label="肌肉念動模板走廊與加速度波形"></canvas>
           </div>
 
-          <div id="mmc-live-banner" class="mmc-live-banner" data-state="idle">
-            <div class="mmc-live-top">
-              <span class="mmc-live-badge" id="mmc-live-badge">待機中</span>
-              <span class="mmc-live-sub tabular-nums" id="mmc-live-sub">自適應門檻與自動動態範圍（單位 m/s²）</span>
-            </div>
-            <strong class="mmc-live-cue" id="mmc-live-cue">點擊「啟動慣性感測」或下方模擬測試開始。</strong>
-          </div>
-
-          <div class="template-bar" id="mmc-template-bar">
-            <div class="template-bar-head">
-              <span class="template-title">示範模板評分</span>
-              <span class="pill pill-muted tabular-nums" id="mmc-template-status">尚未建立模板</span>
-            </div>
-            <div class="template-actions">
-              <button type="button" class="btn btn-secondary btn-sm" id="mmc-demo-start-btn">錄製示範組</button>
-              <button type="button" class="btn btn-accent btn-sm" id="mmc-demo-finish-btn" disabled>完成示範建模板</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="mmc-demo-clear-btn" hidden>清除模板</button>
-            </div>
-          </div>
-
+          <!-- 4-Cell KPI Strip -->
           <div class="mmc-kpi-strip mmc-kpi-strip-4 tabular-nums">
             <div class="kpi-box">
-              <span class="kpi-label">次數</span>
-              <strong class="kpi-value" id="mmc-kpi-reps">0 下</strong>
+              <span class="kpi-label">有效張力 TUT / 總秒數</span>
+              <strong class="kpi-value" id="mmc-kpi-tut">—</strong>
             </div>
             <div class="kpi-box">
-              <span class="kpi-label">異常提示</span>
-              <strong class="kpi-value" id="mmc-kpi-alerts">0 次</strong>
+              <span class="kpi-label">估算發力 / 離心均值</span>
+              <strong class="kpi-value" id="mmc-kpi-phases">—</strong>
             </div>
             <div class="kpi-box">
-              <span class="kpi-label" id="mmc-kpi-metric-label">即時加速度</span>
-              <strong class="kpi-value" id="mmc-kpi-metric">—</strong>
+              <span class="kpi-label">峰值掉速 %</span>
+              <strong class="kpi-value" id="mmc-kpi-drop">—</strong>
             </div>
             <div class="kpi-box">
-              <span class="kpi-label">模板評分</span>
-              <strong class="kpi-value" id="mmc-kpi-template-score">—</strong>
+              <span class="kpi-label">走廊吻合率 %</span>
+              <strong class="kpi-value" id="mmc-kpi-corridor">—</strong>
             </div>
           </div>
 
-          <div id="mmc-motion-panel" class="mmc-mode-panel">
-            <p class="canvas-hint" id="mmc-motion-status-text">
-              將手機固定於手臂、胸口或器材上，不限擺放角度，系統自動追蹤主運動軸線性加速度。
-            </p>
-            <div class="canvas-shell">
-              <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="170" aria-label="主軸線性加速度即時波形"></canvas>
+          <!-- Post-Set Collapsible Per-Rep Breakdown Drawer -->
+          <div id="mmc-breakdown-drawer" class="mmc-breakdown-drawer" hidden>
+            <div class="mmc-breakdown-head">
+              <span class="mmc-section-title">單下生物力學明細（點擊列高亮於模板）</span>
+              <span class="mmc-breakdown-note">單 IMU 積分估算</span>
             </div>
-            <div class="drop-actions">
-              <button type="button" class="btn btn-accent btn-sm" id="mmc-motion-start-btn">啟動慣性感測</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="mmc-motion-stop-btn" disabled>停止感測</button>
-            </div>
-            <div class="chip-row">
-              <button type="button" class="example-chip" id="mmc-motion-sim-ok-btn">模擬：標準組＋力竭掉速</button>
-              <button type="button" class="example-chip" id="mmc-motion-sim-fast-btn">模擬：離心急墜衝擊</button>
+            <div class="mmc-rep-table-wrap">
+              <table class="mmc-rep-table tabular-nums" aria-label="單下反覆明細">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>總秒數</th>
+                    <th>發力/離心</th>
+                    <th>峰值</th>
+                    <th>掉速</th>
+                    <th>狀態</th>
+                  </tr>
+                </thead>
+                <tbody id="mmc-rep-table-body"></tbody>
+              </table>
             </div>
           </div>
 
-          <div class="mmc-log-section">
-            <div class="mmc-section-title">組中提示紀錄</div>
-            <ul id="mmc-event-log" class="entry-list mmc-event-log" aria-live="polite"></ul>
-            <p id="mmc-event-empty" class="empty-state">
-              尚無提示紀錄。
-            </p>
+          <!-- Sticky Bottom Thumb Bar (>=56px) -->
+          <div id="mmc-thumb-bar" class="mmc-thumb-bar" data-mode="idle">
+            <!-- Idle state -->
+            <div class="mmc-thumb-group" id="mmc-thumb-idle">
+              <button type="button" class="btn btn-primary mmc-thumb-btn" id="mmc-motion-start-btn">開始本組感測</button>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn" id="mmc-idle-demo-btn" hidden>錄製示範組</button>
+            </div>
+            <!-- Active sensing state -->
+            <div class="mmc-thumb-group" id="mmc-thumb-active" hidden>
+              <button type="button" class="btn btn-danger mmc-thumb-btn" id="mmc-motion-stop-btn">結束本組</button>
+            </div>
+            <!-- Active demo recording state -->
+            <div class="mmc-thumb-group" id="mmc-thumb-demo" hidden>
+              <button type="button" class="btn btn-accent mmc-thumb-btn" id="mmc-demo-finish-btn">完成示範建模板</button>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn-sm" id="mmc-demo-cancel-btn">取消</button>
+            </div>
+            <!-- Post-set state -->
+            <div class="mmc-thumb-group mmc-thumb-post" id="mmc-thumb-post" hidden>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn" id="mmc-again-btn">再來一組</button>
+              <button type="button" class="btn btn-primary mmc-thumb-btn" id="save-mmc-btn">儲存本組</button>
+              <button
+                type="button"
+                class="btn btn-secondary mmc-thumb-btn-full"
+                id="mmc-breakdown-toggle-btn"
+                aria-expanded="false"
+                aria-controls="mmc-breakdown-drawer"
+              >查看 0 下明細 ▴</button>
+            </div>
           </div>
-
-          <button type="button" class="btn btn-secondary btn-block" id="save-mmc-btn">儲存本組感測紀錄</button>
         </section>
+
+        <!-- Half-Height Settings & Thresholds Drawer (keeps Template Canvas visible above) -->
+        <aside
+          id="mmc-settings-drawer"
+          class="mmc-settings-drawer"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="mmc-settings-title"
+          hidden
+        >
+          <div class="mmc-drawer-head">
+            <div class="mmc-drawer-title-row">
+              <h3 id="mmc-settings-title">MMC 閥值與設定</h3>
+              <span class="mmc-sync-badge" id="mmc-sync-badge" data-sync="idle">已同步</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="mmc-settings-close-btn">完成</button>
+          </div>
+
+          <div class="mmc-drawer-body">
+            <div class="mmc-slider-group">
+              <div class="mmc-slider-head">
+                <label for="mmc-cfg-k">主嚴格度 k（模板走廊寬度 μ ± kσ）</label>
+                <span class="mmc-slider-val tabular-nums" id="mmc-cfg-k-val">2.5</span>
+              </div>
+              <input id="mmc-cfg-k" type="range" min="1.5" max="4.0" step="0.1" value="2.5">
+            </div>
+
+            <div class="mmc-slider-group">
+              <div class="mmc-slider-head">
+                <label for="mmc-cfg-exceed">通道出界容忍率</label>
+                <span class="mmc-slider-val tabular-nums" id="mmc-cfg-exceed-val">20%</span>
+              </div>
+              <input id="mmc-cfg-exceed" type="range" min="10" max="40" step="1" value="20">
+            </div>
+
+            <div class="mmc-slider-group">
+              <div class="mmc-slider-head">
+                <label for="mmc-cfg-jerk">反彈衝擊門檻 τj（ln 急動度比）</label>
+                <span class="mmc-slider-val tabular-nums" id="mmc-cfg-jerk-val">0.45</span>
+              </div>
+              <input id="mmc-cfg-jerk" type="range" min="0.15" max="1.00" step="0.05" value="0.45">
+            </div>
+
+            <div class="mmc-order-row">
+              <span class="mmc-order-label">動作相位順序（單 IMU 估算）</span>
+              <div class="mode-pills" role="group" aria-label="動作相位順序">
+                <button type="button" class="range-btn is-active" id="mmc-cfg-order-con" data-phase-order="con_first" aria-pressed="true">先向心</button>
+                <button type="button" class="range-btn" id="mmc-cfg-order-ecc" data-phase-order="ecc_first" aria-pressed="false">先離心</button>
+              </div>
+            </div>
+
+            <div class="mmc-sim-section">
+              <div class="mmc-section-title">無感測器測試模擬</div>
+              <div class="chip-row">
+                <button type="button" class="example-chip" id="mmc-motion-sim-ok-btn">模擬：標準組＋力竭掉速</button>
+                <button type="button" class="example-chip" id="mmc-motion-sim-fast-btn">模擬：離心急墜衝擊</button>
+              </div>
+            </div>
+          </div>
+        </aside>
 
         <!-- SUB-PANEL 3: 動作節拍器與組間休息 -->
         <section id="train-sub-tempo" class="card train-subpanel" aria-labelledby="metronome-heading" hidden>

@@ -69,17 +69,18 @@
   }
 
   // Banded DTW between two multi-channel resampled curves: A[ch][M], B[ch][M], optional sigma[ch][M]
-  function bandedDtwDistance(curveA, curveB, sigmaBands = null, bandWidth = DTW_BAND) {
+  // Returns both normalized distance and warping path [[rIdx, tIdx], ...]
+  function bandedDtwWithPath(curveA, curveB, sigmaBands = null, bandWidth = DTW_BAND) {
     const numCh = curveA.length;
     const M = curveA[0].length;
     const INF = 1e12;
-    let prev = new Float64Array(M).fill(INF);
-    let curr = new Float64Array(M).fill(INF);
+    const cost = new Float64Array(M * M).fill(INF);
+    const dir = new Uint8Array(M * M); // 1: up (i-1,j), 2: left (i,j-1), 3: diag (i-1,j-1)
 
     for (let i = 0; i < M; i += 1) {
-      curr.fill(INF);
       const jStart = Math.max(0, i - bandWidth);
       const jEnd = Math.min(M - 1, i + bandWidth);
+      const rowOff = i * M;
       for (let j = jStart; j <= jEnd; j += 1) {
         let d2 = 0;
         for (let c = 0; c < numCh; c += 1) {
@@ -88,22 +89,45 @@
           d2 += (diff / sig) * (diff / sig);
         }
         const localCost = Math.sqrt(d2 / numCh);
-        let bestPrev = 0;
         if (i === 0 && j === 0) {
-          bestPrev = 0;
+          cost[0] = localCost;
+          dir[0] = 0;
         } else {
-          const a = i > 0 ? prev[j] : INF;
-          const b = j > 0 ? curr[j - 1] : INF;
-          const c = i > 0 && j > 0 ? prev[j - 1] : INF;
-          bestPrev = Math.min(a, b, c);
+          const a = i > 0 ? cost[(i - 1) * M + j] : INF;
+          const b = j > 0 ? cost[rowOff + j - 1] : INF;
+          const d = i > 0 && j > 0 ? cost[(i - 1) * M + j - 1] : INF;
+          let bestPrev = d;
+          let step = 3;
+          if (a < bestPrev) { bestPrev = a; step = 1; }
+          if (b < bestPrev) { bestPrev = b; step = 2; }
+          cost[rowOff + j] = localCost + bestPrev;
+          dir[rowOff + j] = step;
         }
-        curr[j] = localCost + bestPrev;
       }
-      const tmp = prev;
-      prev = curr;
-      curr = tmp;
     }
-    return prev[M - 1] / M;
+
+    const path = [];
+    let i = M - 1;
+    let j = M - 1;
+    while (i >= 0 && j >= 0) {
+      path.push([i, j]);
+      if (i === 0 && j === 0) break;
+      const step = dir[i * M + j];
+      if (step === 3) { i -= 1; j -= 1; }
+      else if (step === 1) { i -= 1; }
+      else if (step === 2) { j -= 1; }
+      else break;
+    }
+    path.reverse();
+
+    return {
+      dist: cost[(M - 1) * M + (M - 1)] / M,
+      path,
+    };
+  }
+
+  function bandedDtwDistance(curveA, curveB, sigmaBands = null, bandWidth = DTW_BAND) {
+    return bandedDtwWithPath(curveA, curveB, sigmaBands, bandWidth).dist;
   }
 
   // ---------- 1. Bar Path Signal Definition, Trimming & Segmentation ----------
@@ -931,22 +955,84 @@
     };
   }
 
-  function extractMmcRepFeatures(rep) {
+  /**
+   * Estimate concentric / eccentric phase durations by integrating signed acceleration
+   * along the principal axis to velocity v(t) = ∫ a(t) dt, enforcing zero net velocity
+   * over a closed rep cycle (positive & negative impulse areas should balance), and
+   * locating the primary velocity zero-crossing between global extrema.
+   */
+  function estimateRepPhases(aArr, pts, phaseOrder = 'con_first') {
+    const n = aArr.length;
+    const t0 = pts[0].tSec;
+    const T = Math.max(0.2, pts[n - 1].tSec - t0);
+    const vArr = new Array(n).fill(0);
+    let posArea = 0;
+    let negArea = 0;
+
+    for (let i = 1; i < n; i += 1) {
+      const dt = clamp(pts[i].tSec - pts[i - 1].tSec, 0.004, 0.1);
+      const avgA = 0.5 * (aArr[i] + aArr[i - 1]);
+      vArr[i] = vArr[i - 1] + avgA * dt;
+      if (avgA >= 0) posArea += avgA * dt;
+      else negArea += -avgA * dt;
+    }
+
+    // Linear drift removal enforcing v(0) = v(T) = 0 (closed-cycle area balance)
+    const vEnd = vArr[n - 1];
+    let iMax = 0;
+    let iMin = 0;
+    for (let i = 0; i < n; i += 1) {
+      const frac = clamp((pts[i].tSec - t0) / T, 0, 1);
+      vArr[i] -= vEnd * frac;
+      if (vArr[i] > vArr[iMax]) iMax = i;
+      if (vArr[i] < vArr[iMin]) iMin = i;
+    }
+
+    const lo = Math.min(iMax, iMin);
+    const hi = Math.max(iMax, iMin);
+    let splitT = T * 0.5;
+    let foundZc = false;
+    for (let i = lo; i < hi; i += 1) {
+      if (vArr[i] === 0 || (vArr[i] > 0) !== (vArr[i + 1] > 0)) {
+        const f = Math.abs(vArr[i]) / (Math.abs(vArr[i]) + Math.abs(vArr[i + 1]) + 1e-9);
+        splitT = (pts[i].tSec + f * (pts[i + 1].tSec - pts[i].tSec)) - t0;
+        foundZc = true;
+        break;
+      }
+    }
+
+    const areaBalanceRatio = Math.min(posArea, negArea) / Math.max(posArea, negArea, 1e-6);
+    const phaseConfidence = (foundZc && areaBalanceRatio >= 0.65 && vArr[iMax] > 0 && vArr[iMin] < 0) ? 'high' : 'low';
+    const estPhase1Sec = Number(clamp(splitT, 0.05, Math.max(0.1, T - 0.05)).toFixed(2));
+    const estPhase2Sec = Number(Math.max(0.05, T - estPhase1Sec).toFixed(2));
+    const phaseSplitRatio = Number(clamp(estPhase1Sec / T, 0.05, 0.95).toFixed(3));
+    const estConSec = phaseOrder === 'ecc_first' ? estPhase2Sec : estPhase1Sec;
+    const estEccSec = phaseOrder === 'ecc_first' ? estPhase1Sec : estPhase2Sec;
+
+    return {
+      vArr,
+      posArea: Number(posArea.toFixed(3)),
+      negArea: Number(negArea.toFixed(3)),
+      areaBalanceRatio: Number(areaBalanceRatio.toFixed(3)),
+      phaseConfidence,
+      estPhase1Sec,
+      estPhase2Sec,
+      phaseSplitRatio,
+      estConSec,
+      estEccSec,
+    };
+  }
+
+  function extractMmcRepFeatures(rep, opts = {}) {
     const pts = rep.slice || rep;
     const n = pts.length;
     const domSign = rep.domSign || 1;
+    const phaseOrder = opts.phaseOrder || 'con_first';
     const durSec = Math.max(0.2, pts[n - 1].tSec - pts[0].tSec);
 
     const aArr = pts.map((p) => p.aDom * domSign);
-    const vArr = new Array(n).fill(0);
-    for (let i = 1; i < n; i += 1) {
-      const dt = clamp(pts[i].tSec - pts[i - 1].tSec, 0.004, 0.1);
-      vArr[i] = vArr[i - 1] + 0.5 * (aArr[i] + aArr[i - 1]) * dt;
-    }
-    const vEnd = vArr[n - 1];
-    for (let i = 0; i < n; i += 1) {
-      vArr[i] -= (i / Math.max(1, n - 1)) * vEnd;
-    }
+    const phases = estimateRepPhases(aArr, pts, phaseOrder);
+    const { vArr } = phases;
 
     const peakPos = Math.max(0.15, ...aArr);
     const peakNeg = Math.max(0.1, ...aArr.map((v) => -v));
@@ -959,20 +1045,36 @@
 
     return {
       channels: resampleMultiChannel([aZ, vZ], RESAMPLE_LEN),
-      durSec,
-      peakPos,
-      peakNeg,
-      rmsEnergy,
-      rmsJerk,
+      startT: pts[0].tSec,
+      endT: pts[n - 1].tSec,
+      durSec: Number(durSec.toFixed(2)),
+      peakPos: Number(peakPos.toFixed(2)),
+      peakNeg: Number(peakNeg.toFixed(2)),
+      rmsEnergy: Number(rmsEnergy.toFixed(3)),
+      rmsJerk: Number(rmsJerk.toFixed(2)),
+      posArea: phases.posArea,
+      negArea: phases.negArea,
+      areaBalanceRatio: phases.areaBalanceRatio,
+      phaseConfidence: phases.phaseConfidence,
+      estPhase1Sec: phases.estPhase1Sec,
+      estPhase2Sec: phases.estPhase2Sec,
+      phaseSplitRatio: phases.phaseSplitRatio,
+      estConSec: phases.estConSec,
+      estEccSec: phases.estEccSec,
     };
   }
 
   function buildMmcTemplate(reps, meta = {}) {
     if (!Array.isArray(reps) || reps.length === 0) return null;
-    const feats = reps.map(extractMmcRepFeatures);
+    const phaseOrder = meta.phaseOrder || 'con_first';
+    const feats = reps.map((r) => extractMmcRepFeatures(r, { phaseOrder }));
+    const M = feats.length;
     const numCh = 2;
     const mu = Array.from({ length: numCh }, () => new Array(RESAMPLE_LEN).fill(0));
     const sigma = Array.from({ length: numCh }, () => new Array(RESAMPLE_LEN).fill(0.45));
+
+    // Empirical small-sample floors when M < 5 demo reps to prevent corridor collapse
+    const sigmaFloor = M < 5 ? Number(Math.max(0.25, 0.45 - 0.04 * M).toFixed(4)) : 0.25;
 
     for (let c = 0; c < numCh; c += 1) {
       for (let i = 0; i < RESAMPLE_LEN; i += 1) {
@@ -981,59 +1083,286 @@
         mu[c][i] = Number(m.toFixed(4));
         if (vals.length >= 2) {
           const v = vals.reduce((acc, x) => acc + (x - m) * (x - m), 0) / (vals.length - 1);
-          sigma[c][i] = Number(clamp(Math.sqrt(v), 0.25, 1.25).toFixed(4));
+          sigma[c][i] = Number(clamp(Math.sqrt(v), sigmaFloor, 1.25).toFixed(4));
         } else {
           sigma[c][i] = 0.45;
         }
       }
     }
 
+    // Leave-One-Out (LOO) DTW calibration from the demo set's own intra-set variance
+    let looDtwMean = 0.35;
+    let looDtwSd = 0.18;
+    if (M >= 2) {
+      const looDists = feats.map((f) => {
+        const looMu = mu.map((chMu, c) => chMu.map((mVal, i) => (mVal * M - f.channels[c][i]) / (M - 1)));
+        return bandedDtwDistance(f.channels, looMu, sigma, DTW_BAND);
+      });
+      const rawLooMean = mean(looDists);
+      looDtwMean = Math.max(rawLooMean, M < 5 ? 0.22 : 0.15);
+      const sampleVar = looDists.reduce((acc, d) => acc + (d - rawLooMean) * (d - rawLooMean), 0) / (M - 1);
+      const rawLooSd = Math.sqrt(sampleVar);
+      const sMin = M < 5 ? Math.max(0.22 * looDtwMean, 0.18) : Math.max(0.15 * looDtwMean, 0.12);
+      looDtwSd = Math.max(rawLooSd, sMin);
+    }
+
     return {
       kind: 'mmc',
-      repCount: feats.length,
+      repCount: M,
+      smallSampleMode: M < 5,
       createdAt: new Date().toISOString(),
+      phaseOrder,
       periodSec: meta.periodSec || Number(mean(feats.map((f) => f.durSec)).toFixed(2)),
       pcaAxis: meta.pcaAxis || null,
       mu,
       sigma,
+      looDtwMean: Number(looDtwMean.toFixed(4)),
+      looDtwSd: Number(looDtwSd.toFixed(4)),
       meanDurSec: Number(mean(feats.map((f) => f.durSec)).toFixed(2)),
+      meanPhase1Sec: Number(mean(feats.map((f) => f.estPhase1Sec)).toFixed(2)),
+      meanPhase2Sec: Number(mean(feats.map((f) => f.estPhase2Sec)).toFixed(2)),
+      meanEstConSec: Number(mean(feats.map((f) => f.estConSec)).toFixed(2)),
+      meanEstEccSec: Number(mean(feats.map((f) => f.estEccSec)).toFixed(2)),
+      meanPhaseSplitRatio: Number(mean(feats.map((f) => f.phaseSplitRatio)).toFixed(3)),
+      meanAreaBalance: Number(mean(feats.map((f) => f.areaBalanceRatio)).toFixed(3)),
       meanPeakPos: Number(mean(feats.map((f) => f.peakPos)).toFixed(2)),
       meanPeakNeg: Number(mean(feats.map((f) => f.peakNeg)).toFixed(2)),
-      meanRmsEnergy: Number(mean(feats.map((f) => f.rmsEnergy)).toFixed(2)),
+      meanRmsEnergy: Number(mean(feats.map((f) => f.rmsEnergy)).toFixed(3)),
       meanRmsJerk: Number(mean(feats.map((f) => f.rmsJerk)).toFixed(2)),
     };
   }
 
-  function scoreMmcRep(rep, template) {
+  function scoreMmcRep(rep, template, cfg = {}) {
     if (!template || !template.mu) return null;
-    const feat = extractMmcRepFeatures(rep);
+    const phaseOrder = cfg.phaseOrder || template.phaseOrder || 'con_first';
+    const kStrict = Number.isFinite(cfg.kStrict) ? cfg.kStrict : 2.5;
+    const maxExceedPct = Number.isFinite(cfg.maxExceedPct) ? cfg.maxExceedPct : 20;
+    const maxLogJerk = Number.isFinite(cfg.maxLogJerk) ? cfg.maxLogJerk : 0.45;
 
-    const dtwDist = bandedDtwDistance(feat.channels, template.mu, template.sigma, DTW_BAND);
+    const feat = extractMmcRepFeatures(rep, { phaseOrder });
+    const { dist: dtwDist, path } = bandedDtwWithPath(feat.channels, template.mu, template.sigma, DTW_BAND);
+
+    // Map current rep acceleration channel onto template index via DTW warping path
+    const M = template.mu[0].length;
+    const sumA = new Float64Array(M);
+    const cnt = new Uint16Array(M);
+    for (let p = 0; p < path.length; p += 1) {
+      const rIdx = path[p][0];
+      const tIdx = path[p][1];
+      sumA[tIdx] += feat.channels[0][rIdx];
+      cnt[tIdx] += 1;
+    }
+    const alignedA = new Array(M);
+    const outOfCorridor = new Array(M);
+    let exceedCnt = 0;
+    for (let i = 0; i < M; i += 1) {
+      const val = cnt[i] > 0 ? sumA[i] / cnt[i] : feat.channels[0][i];
+      alignedA[i] = Number(val.toFixed(4));
+      const sig = template.sigma && template.sigma[0] ? template.sigma[0][i] : 0.45;
+      const out = Math.abs(val - template.mu[0][i]) > kStrict * sig ? 1 : 0;
+      outOfCorridor[i] = out;
+      if (out) exceedCnt += 1;
+    }
+    const corridorExceedPct = Number(((exceedCnt / M) * 100).toFixed(1));
+
+    // Symmetric log-ratios for multiplicative tempo, intensity & jerk deviations
+    const refDur = Number.isFinite(template.meanDurSec) ? template.meanDurSec : 1;
+    const refPeak = Number.isFinite(template.meanPeakPos) ? template.meanPeakPos : 0.5;
+    const refJerk = Number.isFinite(template.meanRmsJerk) ? template.meanRmsJerk : 1;
+    const logDurRatio = Number(Math.log(Math.max(feat.durSec, 0.05) / Math.max(refDur, 0.05)).toFixed(3));
+    const logPeakRatio = Number(Math.log(Math.max(feat.peakPos, 0.05) / Math.max(refPeak, 0.05)).toFixed(3));
+    const logJerkRatio = Number(Math.log(Math.max(feat.rmsJerk, 0.05) / Math.max(refJerk, 0.05)).toFixed(3));
+
+    const looMean = Number.isFinite(template.looDtwMean) ? template.looDtwMean : 0.35;
+    const looSd = Number.isFinite(template.looDtwSd) ? Math.max(template.looDtwSd, 0.12) : 0.18;
+    const dtwThreshold = looMean + kStrict * looSd;
+    const dtwZ = Number(((dtwDist - looMean) / looSd).toFixed(2));
+
+    const anomalyReasons = [];
+    if (dtwDist > dtwThreshold) anomalyReasons.push('DTW_SHAPE');
+    if (corridorExceedPct > maxExceedPct) anomalyReasons.push('CORRIDOR_EXCEED');
+    if (logJerkRatio > maxLogJerk) anomalyReasons.push('JERK_SPIKE');
+    const isAnomaly = anomalyReasons.length > 0;
+
     const shapeScore = Math.round(clamp(100 * Math.exp(-0.52 * Math.max(0, dtwDist - 0.18)), 0, 100));
-
-    const durErr = Math.abs(feat.durSec - template.meanDurSec) / Math.max(0.4, template.meanDurSec);
-    const tempoScore = Math.round(clamp(100 * Math.exp(-1.7 * durErr), 0, 100));
-
-    const posErr = Math.abs(feat.peakPos - template.meanPeakPos) / Math.max(0.4, template.meanPeakPos);
+    const tempoScore = Math.round(clamp(100 * Math.exp(-1.7 * Math.abs(logDurRatio)), 0, 100));
     const rmsRef = template.meanRmsEnergy || template.meanPeakPos * 0.4;
-    const rmsErr = Math.abs(feat.rmsEnergy - rmsRef) / Math.max(0.25, rmsRef);
-    const intensityScore = Math.round(clamp(100 * Math.exp(-1.2 * posErr - 1.0 * rmsErr), 0, 100));
-
+    const logRmsRatio = Math.log(Math.max(feat.rmsEnergy, 0.05) / Math.max(rmsRef, 0.05));
+    const intensityScore = Math.round(clamp(100 * Math.exp(-1.2 * Math.abs(logPeakRatio) - 1.0 * Math.abs(logRmsRatio)), 0, 100));
     const total = Math.round(0.45 * shapeScore + 0.25 * tempoScore + 0.30 * intensityScore);
+
     return {
       total,
       shapeScore,
       tempoScore,
       intensityScore,
+      dtwDist: Number(dtwDist.toFixed(3)),
+      dtwThreshold: Number(dtwThreshold.toFixed(3)),
+      dtwZ,
+      corridorExceedPct,
+      logDurRatio,
+      logPeakRatio,
+      logJerkRatio,
+      isAnomaly,
+      anomalyReasons,
+      alignedA,
+      outOfCorridor,
+      startT: feat.startT,
+      endT: feat.endT,
       durSec: feat.durSec,
+      estPhase1Sec: feat.estPhase1Sec,
+      estPhase2Sec: feat.estPhase2Sec,
+      phaseSplitRatio: feat.phaseSplitRatio,
+      estConSec: feat.estConSec,
+      estEccSec: feat.estEccSec,
+      posArea: feat.posArea,
+      negArea: feat.negArea,
+      areaBalanceRatio: feat.areaBalanceRatio,
+      phaseConfidence: feat.phaseConfidence,
       peakPos: feat.peakPos,
       peakNeg: feat.peakNeg,
+      rmsEnergy: feat.rmsEnergy,
+      rmsJerk: feat.rmsJerk,
+    };
+  }
+
+  /**
+   * Classify rep-level fatigue and form status against the set's best of reps 1-2.
+   * - 10-20% peak accel drop: moderate fatigue
+   * - >=20% peak accel drop: high fatigue
+   * - Both drop (>=10%) and anomaly: form_breakdown
+   * - Anomaly without drop: form_drift
+   * - Drop without anomaly: fatiguing (clean fatigue)
+   * - Neither: on_form
+   */
+  function classifyMmcRepFatigue(repScore, setBestPeak, cfg = {}) {
+    const moderateDropPct = Number.isFinite(cfg.moderateDropPct) ? cfg.moderateDropPct : 10;
+    const highDropPct = Number.isFinite(cfg.highDropPct) ? cfg.highDropPct : 20;
+    const repPeak = Number.isFinite(repScore?.peakPos) ? repScore.peakPos : 0;
+    const baseline = Math.max(0.05, Number.isFinite(setBestPeak) ? setBestPeak : repPeak);
+    const rawDropPct = ((baseline - repPeak) / baseline) * 100;
+    const dropPctFromSetBest = Number(Math.max(0, rawDropPct).toFixed(1));
+
+    let fatigueLevel = 'none';
+    if (dropPctFromSetBest >= highDropPct) fatigueLevel = 'high';
+    else if (dropPctFromSetBest >= moderateDropPct) fatigueLevel = 'moderate';
+
+    const isAnomaly = Boolean(repScore?.isAnomaly);
+    let status = 'on_form';
+    if (isAnomaly && dropPctFromSetBest >= moderateDropPct) status = 'form_breakdown';
+    else if (isAnomaly) status = 'form_drift';
+    else if (dropPctFromSetBest >= moderateDropPct) status = 'fatiguing';
+
+    return {
+      status,
+      fatigueLevel,
+      dropPctFromSetBest,
+    };
+  }
+
+  /**
+   * Pure set-level efficacy & fatigue aggregator for MMC scored reps.
+   */
+  function computeMmcSetSummary(scoredReps, template = null, cfg = {}) {
+    if (!Array.isArray(scoredReps) || scoredReps.length === 0) {
+      return {
+        repCount: 0,
+        setBestPeak: 0,
+        totalSetSec: 0,
+        activeTutSec: 0,
+        meanDurSec: 0,
+        meanEstConSec: 0,
+        meanEstEccSec: 0,
+        peakToFinalDropPct: 0,
+        corridorMatchRate: 0,
+        anomalyCount: 0,
+        cleanFatigueCount: 0,
+        formDriftCount: 0,
+        formBreakdownCount: 0,
+        setOutcome: 'empty',
+        reps: [],
+      };
+    }
+
+    const repCount = scoredReps.length;
+    const baselineCandidates = scoredReps
+      .slice(0, Math.min(2, repCount))
+      .map((r) => (Number.isFinite(r?.peakPos) ? r.peakPos : 0));
+    const setBestPeak = Number(Math.max(0.05, ...baselineCandidates).toFixed(2));
+
+    const activeTutSec = Number(
+      scoredReps.reduce((acc, r) => acc + (Number.isFinite(r?.durSec) ? r.durSec : 0), 0).toFixed(2)
+    );
+    const firstStart = scoredReps[0]?.startT;
+    const lastEnd = scoredReps[repCount - 1]?.endT;
+    const spanSec = Number.isFinite(firstStart) && Number.isFinite(lastEnd) && lastEnd >= firstStart
+      ? lastEnd - firstStart
+      : activeTutSec;
+    const totalSetSec = Number(Math.max(activeTutSec, spanSec).toFixed(2));
+
+    const meanDurSec = Number(mean(scoredReps.map((r) => (Number.isFinite(r?.durSec) ? r.durSec : 0))).toFixed(2));
+    const meanEstConSec = Number(mean(scoredReps.map((r) => (Number.isFinite(r?.estConSec) ? r.estConSec : 0))).toFixed(2));
+    const meanEstEccSec = Number(mean(scoredReps.map((r) => (Number.isFinite(r?.estEccSec) ? r.estEccSec : 0))).toFixed(2));
+
+    const finalPeak = Number.isFinite(scoredReps[repCount - 1]?.peakPos) ? scoredReps[repCount - 1].peakPos : 0;
+    const peakToFinalDropPct = Number(Math.max(0, ((setBestPeak - finalPeak) / setBestPeak) * 100).toFixed(1));
+
+    const corridorMatchRate = Number(
+      mean(scoredReps.map((r) => clamp(100 - (Number.isFinite(r?.corridorExceedPct) ? r.corridorExceedPct : 0), 0, 100))).toFixed(1)
+    );
+
+    let anomalyCount = 0;
+    let cleanFatigueCount = 0;
+    let formDriftCount = 0;
+    let formBreakdownCount = 0;
+
+    const reps = scoredReps.map((r, idx) => {
+      const cls = classifyMmcRepFatigue(r, setBestPeak, cfg);
+      if (r?.isAnomaly) anomalyCount += 1;
+      if (cls.status === 'fatiguing') cleanFatigueCount += 1;
+      else if (cls.status === 'form_drift') formDriftCount += 1;
+      else if (cls.status === 'form_breakdown') formBreakdownCount += 1;
+
+      return {
+        ...r,
+        repIndex: idx + 1,
+        status: cls.status,
+        fatigueLevel: cls.fatigueLevel,
+        dropPctFromSetBest: cls.dropPctFromSetBest,
+      };
+    });
+
+    let setOutcome = 'on_form';
+    if (formBreakdownCount > 0) setOutcome = 'form_breakdown';
+    else if (formDriftCount > 0) setOutcome = 'form_drift';
+    else if (cleanFatigueCount > 0) setOutcome = 'clean_fatigue';
+
+    return {
+      repCount,
+      setBestPeak,
+      totalSetSec,
+      activeTutSec,
+      meanDurSec,
+      meanEstConSec,
+      meanEstEccSec,
+      peakToFinalDropPct,
+      corridorMatchRate,
+      anomalyCount,
+      cleanFatigueCount,
+      formDriftCount,
+      formBreakdownCount,
+      setOutcome,
+      templatePhaseOrder: template?.phaseOrder || cfg.phaseOrder || 'con_first',
+      reps,
     };
   }
 
   const api = {
     RESAMPLE_LEN,
     FS_TARGET,
+    bandedDtwDistance,
+    bandedDtwWithPath,
+    estimateRepPhases,
     trimAndSegmentBarPath,
     extractBarPathRepFeatures,
     buildBarPathTemplate,
@@ -1042,6 +1371,8 @@
     extractMmcRepFeatures,
     buildMmcTemplate,
     scoreMmcRep,
+    classifyMmcRepFatigue,
+    computeMmcSetSummary,
   };
 
   if (typeof window !== 'undefined') window.SignalTemplate = api;
