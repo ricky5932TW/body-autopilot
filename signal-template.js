@@ -611,7 +611,7 @@
   // Unbiased normalized autocorrelation period estimator (Morris et al., CHI 2014 RecoFit)
   function estimatePeriodAcf(signal, fs = FS_TARGET) {
     const n = signal.length;
-    const minLag = Math.round(0.6 * fs);
+    const minLag = Math.round(0.5 * fs);
     const maxLag = Math.min(Math.round(8.0 * fs), Math.floor(n * 0.65));
     if (maxLag <= minLag + 4) return null;
 
@@ -657,19 +657,19 @@
   }
 
   // Standard prominence + min-distance peak detector
-  function detectProminentPeaks(signal, minDistSamples, minProminence) {
+  function detectProminentPeaks(signal, minDistSamples, minProminence, promWindowSamples = minDistSamples) {
     const n = signal.length;
     const candidates = [];
     for (let i = 1; i < n - 1; i += 1) {
       if (signal[i] > signal[i - 1] && signal[i] >= signal[i + 1]) {
-        // Compute topographic prominence within a +/- minDistSamples neighborhood
+        // Compute topographic prominence within a +/- promWindowSamples neighborhood
         let leftMin = signal[i];
-        for (let l = i - 1; l >= Math.max(0, i - minDistSamples); l -= 1) {
+        for (let l = i - 1; l >= Math.max(0, i - promWindowSamples); l -= 1) {
           if (signal[l] < leftMin) leftMin = signal[l];
           if (signal[l] > signal[i]) break;
         }
         let rightMin = signal[i];
-        for (let r = i + 1; r <= Math.min(n - 1, i + minDistSamples); r += 1) {
+        for (let r = i + 1; r <= Math.min(n - 1, i + promWindowSamples); r += 1) {
           if (signal[r] < rightMin) rightMin = signal[r];
           if (signal[r] > signal[i]) break;
         }
@@ -755,9 +755,9 @@
       rmsEnv[i] = Math.sqrt(s2 / (hi - lo + 1));
     }
 
-    const noiseRms = percentile(rmsEnv, 15);
+    const gateNoise = percentile(rmsEnv, 15);
     const peakRms = percentile(rmsEnv, 95);
-    if (peakRms < Math.max(0.25, noiseRms * 2.0)) {
+    if (peakRms < Math.max(0.14, gateNoise * 1.6)) {
       return {
         trimmedSamples: [],
         reps: [],
@@ -767,7 +767,9 @@
       };
     }
 
-    const eThresh = Math.max(2.0 * noiseRms, 0.15 * peakRms);
+    const safeSigma = Number.isFinite(_sigmaNoise) && _sigmaNoise > 0 ? _sigmaNoise : 0.10;
+    const trimNoise = Math.min(percentile(rmsEnv, 5), safeSigma);
+    const eThresh = Math.max(1.5 * trimNoise, 0.08 * peakRms);
     let activeStart = -1;
     let activeEnd = -1;
     for (let i = 0; i < N; i += 1) {
@@ -783,7 +785,7 @@
       }
     }
 
-    if (activeStart < 0 || activeEnd - activeStart < Math.round(0.6 * FS_TARGET)) {
+    if (activeStart < 0 || activeEnd - activeStart < Math.round(0.35 * FS_TARGET)) {
       return {
         trimmedSamples: [],
         reps: [],
@@ -798,12 +800,12 @@
     let bestStart = activeStart;
     for (let i = activeStart; i >= Math.max(0, activeStart - snapMax); i -= 1) {
       if (rmsEnv[i] <= rmsEnv[bestStart]) bestStart = i;
-      if (rmsEnv[i] < noiseRms * 1.2) { bestStart = i; break; }
+      if (rmsEnv[i] < trimNoise * 1.2) { bestStart = i; break; }
     }
     let bestEnd = activeEnd;
     for (let i = activeEnd; i <= Math.min(N - 1, activeEnd + snapMax); i += 1) {
       if (rmsEnv[i] <= rmsEnv[bestEnd]) bestEnd = i;
-      if (rmsEnv[i] < noiseRms * 1.2) { bestEnd = i; break; }
+      if (rmsEnv[i] < trimNoise * 1.2) { bestEnd = i; break; }
     }
 
     const activeSig = sig.slice(bestStart, bestEnd + 1);
@@ -816,14 +818,15 @@
 
     // 4. Period-guided Peak Detection
     const minDist = Math.max(
-      Math.round(0.65 * FS_TARGET),
-      T0 ? Math.round(0.55 * T0 * FS_TARGET) : Math.round(0.75 * FS_TARGET)
+      Math.round(0.50 * FS_TARGET),
+      T0 ? Math.round(0.45 * T0 * FS_TARGET) : Math.round(0.60 * FS_TARGET)
     );
     const p95 = percentile(activeSig, 95);
     const p05 = percentile(activeSig, 5);
-    const minProm = Math.max(0.25, 0.28 * (p95 - p05));
+    const minProm = Math.max(0.14, 0.11 * (p95 - p05));
+    const promWin = Math.max(Math.round(1.5 * minDist), Math.round(1.2 * FS_TARGET));
 
-    const peaks = detectProminentPeaks(activeSig, minDist, minProm);
+    const peaks = detectProminentPeaks(activeSig, minDist, minProm, promWin);
     if (peaks.length === 0) {
       return {
         trimmedSamples: [],
@@ -836,10 +839,10 @@
 
     // 5. Concentric-Onset Cycle Segmentation (captures fast concentric + slow eccentric uniformly)
     const onsets = [];
-    const maxLookback = Math.round((T0 ? Math.min(0.45 * T0, 0.9) : 0.65) * FS_TARGET);
+    const maxLookback = Math.round((T0 ? Math.min(0.60 * T0, 1.4) : 1.1) * FS_TARGET);
     for (let k = 0; k < peaks.length; k += 1) {
       const pk = peaks[k];
-      const onsetLevel = Math.max(0.15 * pk.val, 0.12);
+      const onsetLevel = Math.max(0.10 * pk.val, 0.07);
       const minBound = k > 0 ? Math.max(peaks[k - 1].idx + 4, pk.idx - maxLookback) : Math.max(0, pk.idx - maxLookback);
 
       let onsetIdx = pk.idx;
@@ -882,7 +885,7 @@
       }
 
       const durSec = (eIdx - sIdx) / FS_TARGET;
-      if (durSec < 0.45 || durSec > 12.0) continue;
+      if (durSec < 0.30 || durSec > 15.0) continue;
 
       const slice = [];
       let peakPos = -Infinity;
@@ -927,9 +930,10 @@
       const medPos = median(rawReps.map((r) => r.peakPos));
       const medDur = median(rawReps.map((r) => r.durSec));
       const isOutlier = (r) => (
-        r.peakPos < medPos * 0.45
-        || r.durSec < medDur * 0.42
-        || r.durSec > medDur * 2.4
+        (r.peakPos < medPos * 0.25 && (r.durSec < medDur * 0.45 || r.durSec > medDur * 2.2))
+        || r.peakPos < medPos * 0.15
+        || r.durSec < medDur * 0.25
+        || r.durSec > medDur * 3.5
       );
       if (cleanReps.length >= 3 && isOutlier(cleanReps[0])) {
         cleanReps = cleanReps.slice(1);
@@ -1357,6 +1361,123 @@
     };
   }
 
+  /**
+   * Neutral MMC rep alignment helper: extracts kinematic features and aligns
+   * the Z-normalized acceleration curve onto the template via banded DTW when
+   * a template is provided (or returns the resampled curve when no template).
+   */
+  function alignMmcRepToTemplate(rep, template = null, cfg = {}) {
+    const pts = rep?.slice || rep;
+    if (!Array.isArray(pts) || pts.length === 0) return null;
+
+    const safeCfg = cfg || {};
+    const phaseOrder = safeCfg.phaseOrder || template?.phaseOrder || 'con_first';
+    const feat = extractMmcRepFeatures(rep, { ...safeCfg, phaseOrder });
+
+    let alignedA;
+    const hasTemplate = Boolean(
+      template
+      && Array.isArray(template.mu)
+      && Array.isArray(template.mu[0])
+      && template.mu[0].length === feat.channels[0].length
+    );
+
+    if (hasTemplate) {
+      const { path } = bandedDtwWithPath(feat.channels, template.mu, template.sigma || null, DTW_BAND);
+      const M = template.mu[0].length;
+      const sumA = new Float64Array(M);
+      const cnt = new Uint16Array(M);
+      for (let p = 0; p < path.length; p += 1) {
+        const rIdx = path[p][0];
+        const tIdx = path[p][1];
+        sumA[tIdx] += feat.channels[0][rIdx];
+        cnt[tIdx] += 1;
+      }
+      alignedA = new Array(M);
+      for (let i = 0; i < M; i += 1) {
+        const val = cnt[i] > 0 ? sumA[i] / cnt[i] : feat.channels[0][i];
+        alignedA[i] = Number(val.toFixed(4));
+      }
+    } else {
+      alignedA = feat.channels[0].map((v) => Number(v.toFixed(4)));
+    }
+
+    return {
+      alignedA,
+      ...feat,
+    };
+  }
+
+  /**
+   * Neutral set-level kinematic summary for MMC reps (no scores, fatigue,
+   * quality, or anomaly labels/thresholds).
+   */
+  function summarizeMmcSetKinematics(repFeatures, template = null, cfg = {}) {
+    void template;
+    void cfg;
+    if (!Array.isArray(repFeatures) || repFeatures.length === 0) {
+      return {
+        repCount: 0,
+        totalSetSec: 0,
+        activeTutSec: 0,
+        meanDurSec: 0,
+        meanEstConSec: 0,
+        meanEstEccSec: 0,
+        reps: [],
+      };
+    }
+
+    const repCount = repFeatures.length;
+    const activeTutSec = Number(
+      repFeatures.reduce((acc, r) => acc + (Number.isFinite(r?.durSec) ? r.durSec : 0), 0).toFixed(2)
+    );
+    const firstStart = repFeatures[0]?.startT;
+    const lastEnd = repFeatures[repCount - 1]?.endT;
+    const spanSec = Number.isFinite(firstStart) && Number.isFinite(lastEnd) && lastEnd >= firstStart
+      ? lastEnd - firstStart
+      : activeTutSec;
+    const totalSetSec = Number(Math.max(activeTutSec, spanSec).toFixed(2));
+
+    const meanDurSec = Number(mean(repFeatures.map((r) => (Number.isFinite(r?.durSec) ? r.durSec : 0))).toFixed(2));
+    const meanEstConSec = Number(mean(repFeatures.map((r) => (Number.isFinite(r?.estConSec) ? r.estConSec : 0))).toFixed(2));
+    const meanEstEccSec = Number(mean(repFeatures.map((r) => (Number.isFinite(r?.estEccSec) ? r.estEccSec : 0))).toFixed(2));
+
+    const reps = repFeatures.map((r, idx) => {
+      const item = {
+        repIndex: idx + 1,
+        startT: r?.startT,
+        endT: r?.endT,
+        durSec: Number.isFinite(r?.durSec) ? r.durSec : 0,
+        estPhase1Sec: Number.isFinite(r?.estPhase1Sec) ? r.estPhase1Sec : 0,
+        estPhase2Sec: Number.isFinite(r?.estPhase2Sec) ? r.estPhase2Sec : 0,
+        phaseSplitRatio: Number.isFinite(r?.phaseSplitRatio) ? r.phaseSplitRatio : 0.5,
+        estConSec: Number.isFinite(r?.estConSec) ? r.estConSec : 0,
+        estEccSec: Number.isFinite(r?.estEccSec) ? r.estEccSec : 0,
+        posArea: Number.isFinite(r?.posArea) ? r.posArea : 0,
+        negArea: Number.isFinite(r?.negArea) ? r.negArea : 0,
+        areaBalanceRatio: Number.isFinite(r?.areaBalanceRatio) ? r.areaBalanceRatio : 0,
+        phaseConfidence: r?.phaseConfidence || 'low',
+        peakPos: Number.isFinite(r?.peakPos) ? r.peakPos : 0,
+        peakNeg: Number.isFinite(r?.peakNeg) ? r.peakNeg : 0,
+        rmsEnergy: Number.isFinite(r?.rmsEnergy) ? r.rmsEnergy : 0,
+        rmsJerk: Number.isFinite(r?.rmsJerk) ? r.rmsJerk : 0,
+      };
+      if (Array.isArray(r?.alignedA)) item.alignedA = r.alignedA;
+      if (Array.isArray(r?.channels)) item.channels = r.channels;
+      return item;
+    });
+
+    return {
+      repCount,
+      totalSetSec,
+      activeTutSec,
+      meanDurSec,
+      meanEstConSec,
+      meanEstEccSec,
+      reps,
+    };
+  }
+
   const api = {
     RESAMPLE_LEN,
     FS_TARGET,
@@ -1370,6 +1491,8 @@
     trimAndSegmentMmc,
     extractMmcRepFeatures,
     buildMmcTemplate,
+    alignMmcRepToTemplate,
+    summarizeMmcSetKinematics,
     scoreMmcRep,
     classifyMmcRepFatigue,
     computeMmcSetSummary,

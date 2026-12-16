@@ -1653,61 +1653,10 @@
     text-overflow: ellipsis;
   }
 
-  .mmc-tpl-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-subtle);
-    color: var(--ink-secondary);
-    font: inherit;
-    font-size: 0.72rem;
-    font-weight: 600;
-    white-space: nowrap;
-    flex-shrink: 0;
-    cursor: pointer;
-    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-  }
-
-  .mmc-tpl-pill:hover {
-    background: var(--surface);
-    color: var(--ink-primary);
-  }
-
   .mmc-settings-trigger {
     flex-shrink: 0;
     padding: 6px 10px;
     font-size: 0.75rem;
-  }
-
-  .mmc-tpl-menu {
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-subtle);
-  }
-
-  .mmc-tpl-menu-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .mmc-no-tpl-hint {
-    background: var(--ochre-soft);
-    border-color: rgba(217, 119, 6, 0.28);
-    color: #9A5004;
-    font-size: 0.76rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .mmc-no-tpl-hint .btn {
-    flex-shrink: 0;
   }
 
   .mmc-live-banner {
@@ -1783,10 +1732,6 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
-  }
-
-  .mmc-kpi-strip-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .judge-kpi-grid-3 {
@@ -1973,54 +1918,36 @@
     line-height: 1.2;
   }
 
-  .mmc-conf-low {
-    color: var(--ochre);
-    font-weight: 600;
-  }
-
-  .mmc-status-tag {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 7px;
-    border-radius: 999px;
-    font-size: 0.66rem;
-    font-weight: 700;
-    white-space: nowrap;
-    border: 1px solid transparent;
-  }
-
-  /* In-Flow Primary Action Bar (>=48px) */
+  /* 2-Button Color-Coded Control Bar (>=48px) */
   .mmc-thumb-bar {
     width: 100%;
-    display: flex;
-    align-items: center;
-  }
-
-  .mmc-thumb-group {
-    width: 100%;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
 
-  .mmc-thumb-btn {
+  .mmc-primary-btn {
+    min-height: 50px;
+    padding: 12px 10px;
+    font-size: 0.86rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-align: center;
+    border: 1.5px solid transparent;
+    transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  }
+
+  .mmc-post-actions {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mmc-post-btn {
     flex: 1 1 0;
-    min-height: 48px;
-    font-size: 0.9rem;
-    padding: 12px 14px;
-  }
-
-  .mmc-thumb-btn-sm {
-    flex: 0 0 auto;
-    min-height: 48px;
-    padding: 12px 16px;
-  }
-
-  .mmc-thumb-btn-full {
-    flex: 1 0 100%;
-    min-height: 40px;
-    padding: 8px 12px;
-    font-size: 0.8rem;
+    min-height: 38px;
+    font-size: 0.78rem;
   }
 
   /* Half-Height Settings & Thresholds Drawer */
@@ -2123,6 +2050,14 @@
     color: var(--ink-primary);
   }
 
+  .mmc-tpl-manage-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 2px;
+  }
+
   .mmc-sim-section {
     margin-top: 4px;
     padding-top: 10px;
@@ -2216,52 +2151,46 @@
     border-inline-start-color: var(--slate-blue);
   }
 
-  /* MMC Template Pill, Banner, Breakdown & Sync States */
-  .mmc-tpl-pill[data-has-template="true"] {
-    background: var(--sage-soft);
-    border-color: rgba(15, 122, 82, 0.25);
-    color: var(--sage);
-  }
-
-  .mmc-tpl-pill[data-demo-mode="true"] {
-    background: var(--slate-blue-soft);
-    border-color: rgba(37, 99, 235, 0.28);
-    color: var(--slate-blue);
-  }
-
-  .mmc-live-banner[data-state="on_form"] {
-    background: var(--sage-soft);
-    border-color: rgba(15, 122, 82, 0.28);
-    border-inline-start-color: var(--sage);
-  }
-
-  .mmc-live-banner[data-state="on_form"] .mmc-live-badge {
-    color: var(--sage);
-    border-color: rgba(15, 122, 82, 0.35);
-  }
-
-  .mmc-live-banner[data-state="fatiguing"] {
+  /* MMC 2-Button Control States, Banner, Breakdown & Sync States */
+  .mmc-btn-template[data-tpl-state="empty"] {
     background: var(--ochre-soft);
-    border-color: rgba(217, 119, 6, 0.32);
-    border-inline-start-color: var(--ochre);
-  }
-
-  .mmc-live-banner[data-state="fatiguing"] .mmc-live-badge {
+    border-color: rgba(217, 119, 6, 0.36);
     color: #9A5004;
-    border-color: rgba(217, 119, 6, 0.38);
   }
 
-  .mmc-live-banner[data-state="form_drift"],
-  .mmc-live-banner[data-state="form_breakdown"] {
-    background: var(--danger-soft);
-    border-color: rgba(220, 38, 38, 0.32);
-    border-inline-start-color: var(--danger);
+  .mmc-btn-template[data-tpl-state="recording"] {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #FFFFFF;
+    animation: mmc-pulse-red 1.2s ease-in-out infinite;
   }
 
-  .mmc-live-banner[data-state="form_drift"] .mmc-live-badge,
-  .mmc-live-banner[data-state="form_breakdown"] .mmc-live-badge {
-    color: var(--danger);
-    border-color: rgba(220, 38, 38, 0.35);
+  .mmc-btn-template[data-tpl-state="ready"] {
+    background: var(--sage-soft);
+    border-color: rgba(15, 122, 82, 0.34);
+    color: var(--sage);
+  }
+
+  .mmc-btn-train[data-train-state="idle"] {
+    background: var(--surface-ink);
+    border-color: var(--surface-ink);
+    color: #FFFFFF;
+  }
+
+  .mmc-btn-train[data-train-state="active"] {
+    background: var(--sage);
+    border-color: var(--sage);
+    color: #FFFFFF;
+    box-shadow: 0 2px 10px rgba(15, 122, 82, 0.28);
+  }
+
+  @keyframes mmc-pulse-red {
+    0%, 100% {
+      box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45);
+    }
+    50% {
+      box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+    }
   }
 
   .mmc-live-banner[data-state="demo"] {
@@ -2278,25 +2207,6 @@
   .mmc-rep-table tbody tr.is-selected {
     background: var(--slate-blue-soft);
     box-shadow: inset 3px 0 0 var(--slate-blue);
-  }
-
-  .mmc-status-tag[data-status="on_form"] {
-    background: var(--sage-soft);
-    color: var(--sage);
-    border-color: rgba(15, 122, 82, 0.22);
-  }
-
-  .mmc-status-tag[data-status="fatiguing"] {
-    background: var(--ochre-soft);
-    color: #9A5004;
-    border-color: rgba(217, 119, 6, 0.28);
-  }
-
-  .mmc-status-tag[data-status="form_drift"],
-  .mmc-status-tag[data-status="form_breakdown"] {
-    background: var(--danger-soft);
-    color: var(--danger);
-    border-color: rgba(220, 38, 38, 0.26);
   }
 
   .mmc-sync-badge[data-sync="saving"] {
