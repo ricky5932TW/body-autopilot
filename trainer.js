@@ -183,7 +183,14 @@
 
   // ---------- Sub-Tab Navigation ----------
   function switchTrainSubTab(subName) {
-    if (subName !== 'mmc') stopMotionTracking();
+    if (subName !== 'mmc') {
+      stopMotionTracking();
+      closeMmcSettingsDrawer();
+      if (mmcLive.demoPhase === 'demo_recording') {
+        mmcLive.demoPhase = 'demo_ready';
+        updateTemplateStatusUi();
+      }
+    }
     const panels = {
       path: document.getElementById('train-sub-path'),
       mmc: document.getElementById('train-sub-mmc'),
@@ -198,6 +205,11 @@
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     });
+    if (subName === 'mmc') {
+      updateMmcExerciseLabel();
+      updateTemplateStatusUi();
+      drawMmcCanvas();
+    }
   }
 
   // ---------- Module 2: Pure DSP Conditioning + Template-Based MMC Engine ----------
@@ -363,7 +375,7 @@
     motionListening: false,
     motionHandler: null,
     motionSimTimer: null,
-    demoMode: false,
+    demoPhase: 'idle', // 'idle' | 'demo_ready' | 'demo_recording'
     postSet: false,
     viewMode: 'template', // 'template' | 'wave'
     breakdownOpen: false,
@@ -376,6 +388,10 @@
     config: { ...DEFAULT_MMC_CONFIG },
     dsp: createInertialState(),
   };
+
+  function isMmcDemoMode() {
+    return mmcLive.demoPhase !== 'idle';
+  }
 
   function sanitizeMmcConfigLocal(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
@@ -439,25 +455,29 @@
     const bar = document.getElementById('mmc-thumb-bar');
     const idleGroup = document.getElementById('mmc-thumb-idle');
     const activeGroup = document.getElementById('mmc-thumb-active');
-    const demoGroup = document.getElementById('mmc-thumb-demo');
+    const demoReadyGroup = document.getElementById('mmc-thumb-demo-ready');
+    const demoRecordingGroup = document.getElementById('mmc-thumb-demo-recording');
     const postGroup = document.getElementById('mmc-thumb-post');
     const idleDemoBtn = document.getElementById('mmc-idle-demo-btn');
     const breakdownBtn = document.getElementById('mmc-breakdown-toggle-btn');
     if (!bar) return;
 
     const hasTemplate = Boolean(loadTemplates().mmc);
-    const mode = mmcLive.demoMode
-      ? 'demo'
-      : mmcLive.motionListening
-        ? 'active'
-        : mmcLive.postSet
-          ? 'post'
-          : 'idle';
+    const mode = mmcLive.demoPhase === 'demo_ready'
+      ? 'demo-ready'
+      : mmcLive.demoPhase === 'demo_recording'
+        ? 'demo-recording'
+        : mmcLive.motionListening
+          ? 'active'
+          : mmcLive.postSet
+            ? 'post'
+            : 'idle';
 
     bar.dataset.mode = mode;
     if (idleGroup) idleGroup.hidden = mode !== 'idle';
     if (activeGroup) activeGroup.hidden = mode !== 'active';
-    if (demoGroup) demoGroup.hidden = mode !== 'demo';
+    if (demoReadyGroup) demoReadyGroup.hidden = mode !== 'demo-ready';
+    if (demoRecordingGroup) demoRecordingGroup.hidden = mode !== 'demo-recording';
     if (postGroup) postGroup.hidden = mode !== 'post';
     if (idleDemoBtn) idleDemoBtn.hidden = hasTemplate;
 
@@ -493,10 +513,13 @@
     const noTplHint = document.getElementById('mmc-no-template-hint');
     if (mmcPill) {
       const hasTpl = Boolean(templates.mmc);
+      const demoActive = isMmcDemoMode();
       mmcPill.dataset.hasTemplate = String(hasTpl);
-      mmcPill.dataset.demoMode = String(mmcLive.demoMode);
-      if (mmcLive.demoMode) {
-        mmcPill.textContent = '示範組錄製中…';
+      mmcPill.dataset.demoMode = String(demoActive);
+      if (mmcLive.demoPhase === 'demo_ready') {
+        mmcPill.textContent = '準備錄製示範';
+      } else if (mmcLive.demoPhase === 'demo_recording') {
+        mmcPill.textContent = '示範錄製中…';
       } else if (hasTpl) {
         const t = templates.mmc;
         mmcPill.textContent = `模板 ${t.repCount}下 · ${Number(t.meanDurSec || 0).toFixed(1)}s ▾`;
@@ -505,7 +528,7 @@
       }
       if (mmcClear) mmcClear.hidden = !hasTpl;
       if (mmcDemoStart) mmcDemoStart.textContent = hasTpl ? '重新錄製示範組' : '錄製示範組';
-      if (noTplHint) noTplHint.hidden = hasTpl || mmcLive.demoMode;
+      if (noTplHint) noTplHint.hidden = hasTpl || demoActive;
     }
     updateMmcThumbBar();
   }
@@ -807,7 +830,12 @@
       ctx.fillStyle = '#7D8897';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('啟動感測或至「⚙️ 閥值」執行模擬以檢視即時波形', width / 2, yZero - 10);
+      const emptyWaveMsg = mmcLive.demoPhase === 'demo_ready'
+        ? '點擊下方「開始錄製示範」啟動加速度計'
+        : mmcLive.demoPhase === 'demo_recording'
+          ? '感測器已啟動，請開始做 2–5 下標準動作…'
+          : '啟動感測後將顯示主軸加速度即時波形';
+      ctx.fillText(emptyWaveMsg, width / 2, yZero - 10);
       ctx.textAlign = 'left';
       return;
     }
@@ -921,14 +949,15 @@
 
   function evaluateMmcLive(includeTrailing = false) {
     if (!window.SignalTemplate || mmcLive.rawSamples.length < 35) return;
-    const tpl = !mmcLive.demoMode ? loadTemplates().mmc : null;
+    const demoActive = isMmcDemoMode();
+    const tpl = !demoActive ? loadTemplates().mmc : null;
     const seg = window.SignalTemplate.trimAndSegmentMmc(mmcLive.rawSamples, mmcLive.dsp.sigmaNoise, {
       periodHintSec: tpl?.periodSec,
     });
     const readyCount = includeTrailing ? seg.reps.length : Math.max(0, seg.reps.length - 1);
     mmcLive.segmentedReps = seg.reps.slice(0, readyCount);
 
-    if (mmcLive.demoMode) {
+    if (demoActive) {
       updateMmcHud('demo', '示範錄製中', `已偵測約 ${seg.reps.length} 下示範動作，完成後點「完成示範建模板」`, seg.reps.length);
       drawMmcCanvas();
       return;
@@ -971,12 +1000,15 @@
       mmcLive.motionSimTimer = null;
     }
     mmcLive.motionListening = false;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.remove('is-sensing');
+    }
     updateMmcThumbBar();
   }
 
   function finishActiveMmcSet() {
     stopMotionTracking();
-    if (mmcLive.demoMode) return;
+    if (isMmcDemoMode()) return;
     mmcLive.postSet = true;
     evaluateMmcLive(true);
     updateMmcThumbBar();
@@ -986,25 +1018,28 @@
     stopMotionTracking();
     if (!('DeviceMotionEvent' in window)) {
       updateMmcHud('form_drift', '不支援感測', '此裝置無加速度計，請點右上「⚙️ 閥值」使用模擬測試', 0);
-      return;
+      return false;
     }
     try {
       if (typeof DeviceMotionEvent.requestPermission === 'function') {
         const perm = await DeviceMotionEvent.requestPermission();
         if (perm !== 'granted') {
           updateMmcHud('form_drift', '未授權', '需要動作感測權限才能讀取加速度計', 0);
-          return;
+          return false;
         }
       }
     } catch (err) {
       updateMmcHud('form_drift', '授權失敗', `無法取得動作感測權限（${err.message}）`, 0);
-      return;
+      return false;
     }
 
     resetMmcSession();
     mmcLive.motionListening = true;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.add('is-sensing');
+    }
     updateMmcThumbBar();
-    if (mmcLive.demoMode) {
+    if (mmcLive.demoPhase === 'demo_recording') {
       updateMmcHud('demo', '示範錄製中', '請做 2–5 下標準動作，完成後點「完成示範建模板」', 0);
     } else {
       updateMmcHud('on_form', '感測中', '追蹤主運動軸加速度，自動切分與評分', 0);
@@ -1035,6 +1070,7 @@
       );
     };
     window.addEventListener('devicemotion', mmcLive.motionHandler);
+    return true;
   }
 
   function closeMmcSettingsDrawer() {
@@ -1048,13 +1084,21 @@
     closeMmcSettingsDrawer();
     stopMotionTracking();
     resetMmcSession();
+    if (mmcLive.demoPhase === 'demo_ready') {
+      mmcLive.demoPhase = 'demo_recording';
+      setMmcCanvasView('wave');
+      updateTemplateStatusUi();
+    }
     mmcLive.motionListening = true;
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.add('is-sensing');
+    }
     updateMmcThumbBar();
 
     const startMs = performance.now();
     const durationSec = scenario === 'eccentric_fast' ? 9.2 : 11.4;
     const repIdxRef = { current: 0 };
-    if (mmcLive.demoMode) {
+    if (isMmcDemoMode()) {
       updateMmcHud('demo', '示範模擬中', '正在產生標準示範波形，完成後可點「完成示範建模板」', 0);
     } else {
       updateMmcHud('on_form', '模擬感測中', scenario === 'eccentric_fast' ? '模擬離心急墜衝擊組…' : '模擬標準組＋力竭掉速…', 0);
@@ -1064,7 +1108,7 @@
       const nowMs = performance.now();
       const tSec = (nowMs - startMs) / 1000;
       if (tSec > durationSec) {
-        if (mmcLive.demoMode) {
+        if (isMmcDemoMode()) {
           stopMotionTracking();
           evaluateMmcLive(true);
         } else {
@@ -1079,18 +1123,36 @@
 
   function enterMmcDemoMode() {
     stopMotionTracking();
-    mmcLive.demoMode = true;
+    mmcLive.demoPhase = 'demo_ready';
     const menu = document.getElementById('mmc-template-menu');
     const pill = document.getElementById('mmc-template-pill');
     if (menu) menu.hidden = true;
     if (pill) pill.setAttribute('aria-expanded', 'false');
     resetMmcSession();
+    setMmcCanvasView('wave');
     updateTemplateStatusUi();
-    updateMmcHud('demo', '示範錄製模式', '請按感測或到「⚙️ 閥值」跑模擬做 2–5 下，再點「完成示範建模板」', 0);
-    toast('已進入示範組錄製模式。');
-    if ('DeviceMotionEvent' in window && typeof DeviceMotionEvent.requestPermission !== 'function') {
-      startMotionSensor();
+    updateMmcHud('demo', '準備錄製示範', '固定手機後，點擊下方「開始錄製示範」做 2–5 下標準動作', 0);
+  }
+
+  async function startMmcDemoRecording() {
+    mmcLive.demoPhase = 'demo_recording';
+    setMmcCanvasView('wave');
+    const ok = await startMotionSensor();
+    if (!ok) {
+      mmcLive.demoPhase = 'demo_ready';
+      updateTemplateStatusUi();
+      return;
     }
+    updateTemplateStatusUi();
+  }
+
+  function cancelMmcDemoMode() {
+    stopMotionTracking();
+    mmcLive.demoPhase = 'idle';
+    resetMmcSession();
+    setMmcCanvasView(loadTemplates().mmc ? 'template' : 'wave');
+    updateTemplateStatusUi();
+    updateMmcHud('idle', '待機中', '已取消示範錄製', 0);
   }
 
   function renderMmcModule() {
@@ -2010,7 +2072,7 @@
     const applyMmcConfigChange = (partial) => {
       mmcLive.config = sanitizeMmcConfigLocal({ ...mmcLive.config, ...partial });
       syncMmcConfigControls();
-      if (mmcLive.segmentedReps.length > 0 && !mmcLive.demoMode) {
+      if (mmcLive.segmentedReps.length > 0 && !isMmcDemoMode()) {
         scoreSegmentedRepsAndRender(mmcLive.postSet);
       } else {
         drawMmcCanvas();
@@ -2062,30 +2124,30 @@
     // MMC Demo-Set Template Controls
     document.getElementById('mmc-demo-start-btn')?.addEventListener('click', enterMmcDemoMode);
     document.getElementById('mmc-idle-demo-btn')?.addEventListener('click', enterMmcDemoMode);
-    document.getElementById('mmc-demo-cancel-btn')?.addEventListener('click', () => {
-      stopMotionTracking();
-      mmcLive.demoMode = false;
-      resetMmcSession();
-      updateTemplateStatusUi();
-      updateMmcHud('idle', '待機中', '已取消示範錄製', 0);
-    });
+    document.getElementById('mmc-hint-demo-btn')?.addEventListener('click', enterMmcDemoMode);
+    document.getElementById('mmc-demo-record-btn')?.addEventListener('click', startMmcDemoRecording);
+    document.getElementById('mmc-demo-ready-cancel-btn')?.addEventListener('click', cancelMmcDemoMode);
+    document.getElementById('mmc-demo-cancel-btn')?.addEventListener('click', cancelMmcDemoMode);
 
     document.getElementById('mmc-demo-finish-btn')?.addEventListener('click', () => {
       stopMotionTracking();
-      mmcLive.demoMode = false;
 
       if (!window.SignalTemplate) {
+        mmcLive.demoPhase = 'idle';
         updateTemplateStatusUi();
         return;
       }
       const seg = window.SignalTemplate.trimAndSegmentMmc(mmcLive.rawSamples, mmcLive.dsp.sigmaNoise);
       if (seg.reps.length === 0) {
+        mmcLive.demoPhase = 'demo_ready';
+        setMmcCanvasView('wave');
         updateTemplateStatusUi();
-        updateMmcHud('idle', '偵測不足', '未偵測到完整示範反覆次數，請重新錄製示範組', 0);
-        toast('未偵測到完整示範反覆次數，請重新錄製示範組。');
+        updateMmcHud('demo', '偵測不足', '未偵測到完整反覆次數，請再點「開始錄製示範」重試', 0);
+        toast('未偵測到完整示範反覆次數，請再點「開始錄製示範」重試。');
         return;
       }
 
+      mmcLive.demoPhase = 'idle';
       const tpl = window.SignalTemplate.buildMmcTemplate(seg.reps, {
         phaseOrder: mmcLive.config.phaseOrder,
         periodSec: seg.periodSec,
@@ -2095,6 +2157,7 @@
       templates.mmc = tpl;
       saveTemplates(templates);
       resetMmcSession();
+      setMmcCanvasView('template');
       updateTemplateStatusUi();
 
       const trimmedPct = Math.round((1 - seg.trimSummary.keptSamples / Math.max(1, seg.trimSummary.totalSamples)) * 100);
@@ -2348,9 +2411,23 @@
       renderTrainSets();
       hydrateMmcConfigFromBridge();
       updateTemplateStatusUi();
-      if (mmcLive.segmentedReps.length > 0 && !mmcLive.demoMode) {
+      if (mmcLive.segmentedReps.length > 0 && !isMmcDemoMode()) {
         scoreSegmentedRepsAndRender(mmcLive.postSet);
       } else {
+        drawMmcCanvas();
+      }
+    });
+    window.addEventListener('body-autopilot:tab-changed', (ev) => {
+      if (ev.detail?.tab !== 'train') {
+        stopMotionTracking();
+        closeMmcSettingsDrawer();
+        if (mmcLive.demoPhase === 'demo_recording') {
+          mmcLive.demoPhase = 'demo_ready';
+          updateTemplateStatusUi();
+        }
+      } else {
+        updateMmcExerciseLabel();
+        updateTemplateStatusUi();
         drawMmcCanvas();
       }
     });

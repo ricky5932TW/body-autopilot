@@ -1433,6 +1433,12 @@
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     });
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.dataset.tab = tabName;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('body-autopilot:tab-changed', { detail: { tab: tabName } }));
+    }
   }
 
   let aiHighlightTimer = null;
@@ -2312,6 +2318,7 @@
 
   // Boot (browser) or export scheduler helpers (Node unit tests)
   if (typeof document !== 'undefined') {
+    if (document.body) document.body.dataset.tab = 'upload';
     bindEvents();
     renderAll();
     initAutoScheduler();

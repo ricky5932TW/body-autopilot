@@ -1588,7 +1588,8 @@
   .train-header-card {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
+    padding: 10px 12px;
   }
 
   .subtab-bar {
@@ -1699,6 +1700,14 @@
     border-color: rgba(217, 119, 6, 0.28);
     color: #9A5004;
     font-size: 0.76rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .mmc-no-tpl-hint .btn {
+    flex-shrink: 0;
   }
 
   .mmc-live-banner {
@@ -1980,19 +1989,9 @@
     border: 1px solid transparent;
   }
 
-  /* Sticky Bottom Thumb Bar (>=56px) */
+  /* In-Flow Primary Action Bar (>=48px) */
   .mmc-thumb-bar {
-    position: sticky;
-    bottom: calc(82px + env(safe-area-inset-bottom));
-    z-index: 15;
-    min-height: 64px;
-    padding: 8px;
-    border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-card);
+    width: 100%;
     display: flex;
     align-items: center;
   }
@@ -2135,6 +2134,21 @@
 }
 
 @layer states {
+  /* Hide top navbar inside Training tab and bottom dock while sensing */
+  body[data-tab="train"] .top-bar {
+    display: none;
+  }
+
+  body[data-tab="train"] .main-content {
+    padding-top: calc(10px + env(safe-area-inset-top));
+    padding-bottom: calc(104px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+
+  body.is-sensing .bottom-nav {
+    display: none;
+  }
+
   /* Hero & Progress States */
   .progress-fill.is-ochre {
     background: var(--ochre);

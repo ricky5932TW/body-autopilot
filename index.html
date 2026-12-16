@@ -195,7 +195,7 @@
         <!-- Shared Exercise Picker & 3-Tool Sub-Navigation -->
         <section class="card train-header-card" aria-label="訓練動作與功能切換">
           <div class="field-group">
-            <label for="train-exercise">訓練動作（選填，無預設限制）</label>
+            <label for="train-exercise" class="sr-only">訓練動作</label>
             <input id="train-exercise" type="text" list="train-exercise-history" placeholder="輸入動作名稱（選填，例：深蹲、臥推）" autocomplete="off">
             <datalist id="train-exercise-history"></datalist>
           </div>
@@ -318,7 +318,8 @@
             </div>
           </div>
           <div class="inline-hint mmc-no-tpl-hint" id="mmc-no-template-hint" hidden>
-            <span>尚未建立示範模板，請先錄製 2–5 下標準動作建立基準走廊。</span>
+            <span>尚未建立模板，先錄 2–5 下建立基準走廊。</span>
+            <button type="button" class="btn btn-accent btn-sm" id="mmc-hint-demo-btn">錄製示範</button>
           </div>
 
           <!-- Glanceable High-Contrast Status Banner -->
@@ -338,7 +339,42 @@
               <button type="button" class="range-btn is-active" id="mmc-view-template-btn" aria-pressed="true">模板</button>
               <button type="button" class="range-btn" id="mmc-view-wave-btn" aria-pressed="false">即時波形</button>
             </div>
-            <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="210" aria-label="肌肉念動模板走廊與加速度波形"></canvas>
+            <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="190" aria-label="肌肉念動模板走廊與加速度波形"></canvas>
+          </div>
+
+          <!-- In-Flow Primary Action Bar (>=48px buttons, never overlaps scroll) -->
+          <div id="mmc-thumb-bar" class="mmc-thumb-bar" data-mode="idle">
+            <!-- Idle state -->
+            <div class="mmc-thumb-group" id="mmc-thumb-idle">
+              <button type="button" class="btn btn-primary mmc-thumb-btn" id="mmc-motion-start-btn">開始本組感測</button>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn" id="mmc-idle-demo-btn" hidden>錄製示範組</button>
+            </div>
+            <!-- Active sensing state -->
+            <div class="mmc-thumb-group" id="mmc-thumb-active" hidden>
+              <button type="button" class="btn btn-danger mmc-thumb-btn" id="mmc-motion-stop-btn">結束本組</button>
+            </div>
+            <!-- Demo ready state (explicit record CTA so iOS permission triggers on tap) -->
+            <div class="mmc-thumb-group" id="mmc-thumb-demo-ready" hidden>
+              <button type="button" class="btn btn-primary mmc-thumb-btn" id="mmc-demo-record-btn">開始錄製示範</button>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn-sm" id="mmc-demo-ready-cancel-btn">取消</button>
+            </div>
+            <!-- Active demo recording state -->
+            <div class="mmc-thumb-group" id="mmc-thumb-demo-recording" hidden>
+              <button type="button" class="btn btn-accent mmc-thumb-btn" id="mmc-demo-finish-btn">完成示範建模板</button>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn-sm" id="mmc-demo-cancel-btn">取消</button>
+            </div>
+            <!-- Post-set state -->
+            <div class="mmc-thumb-group mmc-thumb-post" id="mmc-thumb-post" hidden>
+              <button type="button" class="btn btn-secondary mmc-thumb-btn" id="mmc-again-btn">再來一組</button>
+              <button type="button" class="btn btn-primary mmc-thumb-btn" id="save-mmc-btn">儲存本組</button>
+              <button
+                type="button"
+                class="btn btn-secondary mmc-thumb-btn-full"
+                id="mmc-breakdown-toggle-btn"
+                aria-expanded="false"
+                aria-controls="mmc-breakdown-drawer"
+              >查看 0 下明細 ▴</button>
+            </div>
           </div>
 
           <!-- 4-Cell KPI Strip -->
@@ -381,36 +417,6 @@
                 </thead>
                 <tbody id="mmc-rep-table-body"></tbody>
               </table>
-            </div>
-          </div>
-
-          <!-- Sticky Bottom Thumb Bar (>=56px) -->
-          <div id="mmc-thumb-bar" class="mmc-thumb-bar" data-mode="idle">
-            <!-- Idle state -->
-            <div class="mmc-thumb-group" id="mmc-thumb-idle">
-              <button type="button" class="btn btn-primary mmc-thumb-btn" id="mmc-motion-start-btn">開始本組感測</button>
-              <button type="button" class="btn btn-secondary mmc-thumb-btn" id="mmc-idle-demo-btn" hidden>錄製示範組</button>
-            </div>
-            <!-- Active sensing state -->
-            <div class="mmc-thumb-group" id="mmc-thumb-active" hidden>
-              <button type="button" class="btn btn-danger mmc-thumb-btn" id="mmc-motion-stop-btn">結束本組</button>
-            </div>
-            <!-- Active demo recording state -->
-            <div class="mmc-thumb-group" id="mmc-thumb-demo" hidden>
-              <button type="button" class="btn btn-accent mmc-thumb-btn" id="mmc-demo-finish-btn">完成示範建模板</button>
-              <button type="button" class="btn btn-secondary mmc-thumb-btn-sm" id="mmc-demo-cancel-btn">取消</button>
-            </div>
-            <!-- Post-set state -->
-            <div class="mmc-thumb-group mmc-thumb-post" id="mmc-thumb-post" hidden>
-              <button type="button" class="btn btn-secondary mmc-thumb-btn" id="mmc-again-btn">再來一組</button>
-              <button type="button" class="btn btn-primary mmc-thumb-btn" id="save-mmc-btn">儲存本組</button>
-              <button
-                type="button"
-                class="btn btn-secondary mmc-thumb-btn-full"
-                id="mmc-breakdown-toggle-btn"
-                aria-expanded="false"
-                aria-controls="mmc-breakdown-drawer"
-              >查看 0 下明細 ▴</button>
             </div>
           </div>
         </section>
