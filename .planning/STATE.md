@@ -1,14 +1,20 @@
 ---
-gsd_state_version: '1.0'
+gsd_state_version: "1.0"
+milestone: v0.1
+current_phase: 1
+current_phase_name: HTTPS Deployment & Real-Gym Validation
 status: in_progress
-current_milestone: v0.2-trainer-sync
-last_updated: '2026-12-16'
+stopped_at: Phase 01.1 context gathered
+last_updated: "2026-12-16T10:30:07.696Z"
+last_activity: 2026-12-16
+last_activity_desc: Marked Plan `01-01` and `DEPLOY-01` complete after confirming Vercel HTTPS + Private Blob `/api/state` deployment
+state_head: 78171a56bc4be3f436b70ba4c9686c853b247d6f
 progress:
-  total_phases: 2
+  total_phases: 3
   completed_phases: 0
-  total_plans: 2
+  total_plans: 0
   completed_plans: 1
-  percent: 50
+current_milestone: v0.2-trainer-sync
 ---
 
 # Project State
@@ -63,6 +69,16 @@ Progress: [█████░░░░░] 50%
 
 - 手機實機 HTTPS 感測與相機權限（`getUserMedia` / `DeviceMotionEvent`）仍待健身房現場實測確認。
 
+### Roadmap Evolution
+
+- Phase 01.1 inserted after Phase 1: MMC Magnetic Minimalist UI and Ambient Light Feedback (URGENT)
+
 ## Deferred Items
 
 - 關聯式雲端資料庫（Turso / Supabase）遷移：已先以 Vercel Private Blob (`/api/state`) 落地輕量版，視實測後資料量與查詢需求再決定是否升級。
+
+## Session
+
+**Last session:** 2026-12-16T10:30:07.664Z
+**Stopped at:** Phase 01.1 context gathered
+**Resume file:** .planning/phases/body-autopilot-01.1-mmc-magnetic-minimalist-ui-and-ambient-light-feedback/01.1-CONTEXT.md
