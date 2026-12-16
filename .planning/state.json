@@ -1,0 +1,28 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": "v0.1",
+  "phases": [
+    {
+      "number": "1",
+      "name": "HTTPS Deployment & Real-Gym Validation",
+      "status": "pending"
+    },
+    {
+      "number": "01.1",
+      "name": "MMC Magnetic Minimalist UI and Ambient Light Feedback",
+      "status": "pending"
+    },
+    {
+      "number": "2",
+      "name": "Cloud Sync, Secure AI Routes & Scheduled Analysis",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "$gsd-plan-phase 01.1",
+    "label": "Plan Phase 01.1",
+    "reason": "Phase 01.1 of 3 · context + research + validation + patterns + requirements staged · Phase 1 plan 01-02 open in parallel"
+  },
+  "updated_at": "2026-12-17T09:00:00.000Z"
+}

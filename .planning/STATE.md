@@ -1,13 +1,13 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.1
-current_phase: 1
-current_phase_name: HTTPS Deployment & Real-Gym Validation
-status: in_progress
-stopped_at: Phase 01.1 context gathered
-last_updated: "2026-12-16T10:30:07.696Z"
-last_activity: 2026-12-16
-last_activity_desc: Marked Plan `01-01` and `DEPLOY-01` complete after confirming Vercel HTTPS + Private Blob `/api/state` deployment
+current_phase: 01.1
+current_phase_name: MMC Magnetic Minimalist UI and Ambient Light Feedback
+status: planning
+stopped_at: Phase 01.1 ready for planning
+last_updated: "2026-12-17T09:00:00.000Z"
+last_activity: 2026-12-17
+last_activity_desc: Tidied Phase 01.1 planning handoff — added 01.1-RESEARCH.md, defined MMC-01…MMC-06 requirements, filled ROADMAP Phase 01.1 details; next step is `$gsd-plan-phase 01.1`
 state_head: 78171a56bc4be3f436b70ba4c9686c853b247d6f
 progress:
   total_phases: 3
@@ -24,14 +24,14 @@ current_milestone: v0.2-trainer-sync
 See: .planning/PROJECT.md (updated 2026-12-16)
 
 **Core value:** 以低摩擦上傳與純數據週期裁判取代主觀焦慮，並在重訓當下透過免盯螢幕的即時聽覺／感測回饋穩定發力品質。
-**Current focus:** Phase 1: HTTPS Deployment & Real-Gym Validation
+**Current focus:** Phase 01.1: MMC Magnetic Minimalist UI and Ambient Light Feedback (INSERTED, urgent)
 
 ## Current Position
 
-Phase: 1 of 2 (HTTPS Deployment & Real-Gym Validation)
-Plan: 1 of 2 in current phase (`01-01` done)
-Status: `v0.2-trainer-sync` live on Vercel HTTPS (`https://body-autopilot.vercel.app`, SSO protected) with Private Blob `body-autopilot-store` (`hkg1`) verified; ready for Plan `01-02` real-gym validation
-Last activity: 2026-12-16 — Marked Plan `01-01` and `DEPLOY-01` complete after confirming Vercel HTTPS + Private Blob `/api/state` deployment
+Phase: 01.1 of 3 (MMC Magnetic Minimalist UI and Ambient Light Feedback — INSERTED)
+Plan: 0 plans — next step: `$gsd-plan-phase 01.1` to break down (context + research + validation + patterns + requirements all staged)
+Status: Phase 01.1 planning handoff tidy; Phase 1 plan `01-02` (real-gym 2–3 day validation) remains open and runs in parallel with 01.1 planning
+Last activity: 2026-12-17 — Tidied Phase 01.1 planning handoff: added `01.1-RESEARCH.md`, defined `MMC-01…MMC-06` in REQUIREMENTS.md, filled ROADMAP Phase 01.1 goal/requirements/success criteria
 
 Progress: [█████░░░░░] 50%
 
@@ -72,6 +72,7 @@ Progress: [█████░░░░░] 50%
 ### Roadmap Evolution
 
 - Phase 01.1 inserted after Phase 1: MMC Magnetic Minimalist UI and Ambient Light Feedback (URGENT)
+- 2026-12-17: Phase 01.1 planning staged — `01.1-RESEARCH.md` added (PATTERNS.md's dangling references resolved), `MMC-01…MMC-06` defined in REQUIREMENTS.md, ROADMAP Phase 01.1 details filled; ready for `$gsd-plan-phase 01.1`
 
 ## Deferred Items
 
@@ -79,6 +80,7 @@ Progress: [█████░░░░░] 50%
 
 ## Session
 
-**Last session:** 2026-12-16T10:30:07.664Z
-**Stopped at:** Phase 01.1 context gathered
+**Last session:** 2026-12-17T09:00:00.000Z
+**Stopped at:** Phase 01.1 ready for planning
+**Next step:** `$gsd-plan-phase 01.1` (plans 0 → PLAN.md breakdown)
 **Resume file:** .planning/phases/body-autopilot-01.1-mmc-magnetic-minimalist-ui-and-ambient-light-feedback/01.1-CONTEXT.md
