@@ -266,16 +266,100 @@
     };
   }
 
+  const GRAVITY_NOMINAL = 9.80665;
+  const DEG_TO_RAD = Math.PI / 180;
+  const ADOM_LPF_HZ = 7.0;
+  const SHOE_WINDOW_SEC = 0.16;
+  const G_GATE = 0.35;
+  const G_INNOV_GATE = 0.45;
+  const MAHONY_KP = 1.0;
+  const MAHONY_KI = 0.05;
+
+  function quatNormalize(q) {
+    const n = Math.hypot(q[0], q[1], q[2], q[3]);
+    if (!(n > 1e-12)) return [1, 0, 0, 0];
+    const inv = 1 / n;
+    return [q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv];
+  }
+
+  // Rotate body-frame vector v into world frame: q * [0, v] * q*
+  function quatRotateVec(q, v) {
+    const [w, x, y, z] = q;
+    const [vx, vy, vz] = v;
+    const tx = 2 * (y * vz - z * vy);
+    const ty = 2 * (z * vx - x * vz);
+    const tz = 2 * (x * vy - y * vx);
+    return [
+      vx + w * tx + (y * tz - z * ty),
+      vy + w * ty + (z * tx - x * tz),
+      vz + w * tz + (x * ty - y * tx),
+    ];
+  }
+
+  // Shortest-arc quaternion mapping unit vector `from` to `to`
+  function quatFromTwoVectors(from, to) {
+    const dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
+    if (dot > 0.999999) return [1, 0, 0, 0];
+    if (dot < -0.999999) {
+      let ax = 1; let ay = 0; let az = 0;
+      if (Math.abs(from[0]) > 0.9) { ax = 0; ay = 1; az = 0; }
+      const cx = from[1] * az - from[2] * ay;
+      const cy = from[2] * ax - from[0] * az;
+      const cz = from[0] * ay - from[1] * ax;
+      return quatNormalize([0, cx, cy, cz]);
+    }
+    const cx = from[1] * to[2] - from[2] * to[1];
+    const cy = from[2] * to[0] - from[0] * to[2];
+    const cz = from[0] * to[1] - from[1] * to[0];
+    return quatNormalize([1 + dot, cx, cy, cz]);
+  }
+
+  // Exact SO(3) exponential-map quaternion integration
+  function quatIntegrate(q, wx, wy, wz, dt) {
+    const tx = wx * dt;
+    const ty = wy * dt;
+    const tz = wz * dt;
+    const th = Math.hypot(tx, ty, tz);
+    let dw; let dx; let dy; let dz;
+    if (th > 1e-8) {
+      const half = 0.5 * th;
+      const s = Math.sin(half) / th;
+      dw = Math.cos(half);
+      dx = tx * s;
+      dy = ty * s;
+      dz = tz * s;
+    } else {
+      dw = 1;
+      dx = 0.5 * tx;
+      dy = 0.5 * ty;
+      dz = 0.5 * tz;
+    }
+    const [w, x, y, z] = q;
+    return quatNormalize([
+      w * dw - x * dx - y * dy - z * dz,
+      w * dx + x * dw + y * dz - z * dy,
+      w * dy - x * dz + y * dw + z * dx,
+      w * dz + x * dy - y * dx + z * dw,
+    ]);
+  }
+
   function createInertialState() {
     return {
+      sensorSource: null, // session-locked: null | 'linear' | 'gravity'
       tPrev: null,
-      g: [0, 0, 0],
+      q: [1, 0, 0, 0],
+      qInit: false,
+      eInt: [0, 0, 0],
+      g: [0, 0, GRAVITY_NOMINAL],
+      gMag: GRAVITY_NOMINAL,
       gInit: false,
       u: [0, 1, 0],
       aDom: 0,
       aDomPrev: 0,
-      // ZUPT-aided 2-state Kalman velocity estimator: x = [v, b] where v is the
-      // dominant-axis velocity (m/s) and b the residual acceleration bias (m/s²).
+      aPrev: null, // previous world-frame linear acceleration [ax, ay, az]
+      v3: [0, 0, 0],
+      b3: [0, 0, 0],
+      // ZUPT-aided 2-state Kalman velocity estimator (shared isotropic 2x2 P per axis)
       vKal: {
         v: 0,
         b: 0,
@@ -284,7 +368,10 @@
         Pvb: 0,
         quietDur: 0,
         aWin: [],
+        winW: 0,
       },
+      _lastVDom: 0,
+      _lastBDom: 0,
       jerk: 0,
       muNoise: 0,
       madNoise: 0.08,
@@ -295,60 +382,163 @@
     };
   }
 
-  // Reset the velocity/bias covariance estimator between sets while keeping the
-  // learned residual bias b (a device property that stays valid across sets).
-  function resetVelocityState(s) {
+  // Reset velocity/covariance between sets while preserving learned bias (b3 / vKal.b).
+  function resetVelocityState(s, v0 = 0) {
     if (!s || !s.vKal) return;
-    s.vKal.v = 0;
+    const vInit = Number.isFinite(v0) ? v0 : 0;
+    const u = s.u || [0, 1, 0];
+    s.v3 = [vInit * u[0], vInit * u[1], vInit * u[2]];
+    s.vKal.v = vInit;
     s.vKal.Pv = 0.0025;
     s.vKal.Pb = 0.01;
     s.vKal.Pvb = 0;
     s.vKal.quietDur = 0;
     s.vKal.aWin = [];
+    s.vKal.winW = 0;
+    s._lastVDom = vInit;
+    s.tPrev = null;
+    s.aPrev = null;
+    s.gInit = false;
+    s.q = [1, 0, 0, 0];
+    s.qInit = false;
+    s.eInt = [0, 0, 0];
+    s.aDom = 0;
+    s.aDomPrev = 0;
+    s.jerk = 0;
   }
 
-  // Pure DSP conditioning only (gravity LPF removal, Oja PCA u, 7Hz LPF aDom, jerk, rolling buf, auto-range)
-  // Sensitivity ladder: level 1 (strongest damping: tightest leak + fastest
-  // ZUPT anchor) ... level 4 (minimal damping), and level 5 (truly unfiltered
-  // pure integration of raw gravity-removed dominant-axis accel y, no leak,
-  // no ZUPT, no bias subtraction).
+  // Pure DSP conditioning (gravity removal, optional Mahony SO(3) rotation, Oja PCA u,
+  // 7Hz LPF aDom, jerk, rolling buf, auto-range).
+  // Sensitivity ladder: level 1 (strongest damping: tightest leak + fastest ZUPT anchor)
+  // ... level 4 (minimal damping), and level 5 (truly unfiltered 3D trapezoidal integration
+  // in world frame before projecting to u: no leak, no ZUPT, no bias subtraction).
   const VELOCITY_SENSITIVITY_LEVELS = [
-    { tau: 0.25,     zuptSec: 0.08, gateMin: 0.55, gateMax: 0.85, gateSigma: 3.5, stdGate: 0.22 },
-    { tau: 0.45,     zuptSec: 0.12, gateMin: 0.45, gateMax: 0.72, gateSigma: 3.0, stdGate: 0.18 },
-    { tau: 0.80,     zuptSec: 0.16, gateMin: 0.38, gateMax: 0.60, gateSigma: 2.5, stdGate: 0.15 },
-    { tau: 1.40,     zuptSec: 0.22, gateMin: 0.30, gateMax: 0.50, gateSigma: 2.2, stdGate: 0.12 },
-    { tau: Infinity, zuptSec: 0.00, gateMin: 0.00, gateMax: 0.00, gateSigma: 0.0, stdGate: 0.00 },
+    { tau: 0.25,     zuptSec: 0.08, gateMin: 0.55, gateMax: 0.85, gateSigma: 3.5, stdGate: 0.22, gyroGate: 0.36, unfiltered: false },
+    { tau: 0.45,     zuptSec: 0.12, gateMin: 0.45, gateMax: 0.72, gateSigma: 3.0, stdGate: 0.18, gyroGate: 0.28, unfiltered: false },
+    { tau: 0.80,     zuptSec: 0.16, gateMin: 0.38, gateMax: 0.60, gateSigma: 2.5, stdGate: 0.15, gyroGate: 0.22, unfiltered: false },
+    { tau: 1.40,     zuptSec: 0.22, gateMin: 0.30, gateMax: 0.50, gateSigma: 2.2, stdGate: 0.12, gyroGate: 0.16, unfiltered: false },
+    { tau: Infinity, zuptSec: 0.00, gateMin: 0.00, gateMax: 0.00, gateSigma: 0.0, stdGate: 0.00, gyroGate: 0.00, unfiltered: true },
   ];
 
-  function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec, sensitivity = 1) {
-    const dt = s.tPrev === null ? 0.02 : clamp(nowSec - s.tPrev, 0.005, 0.05);
+  function normalizeVec3(v) {
+    if (!v) return null;
+    if (Array.isArray(v)) {
+      return (Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2]))
+        ? [v[0], v[1], v[2]]
+        : null;
+    }
+    const x = v.ax ?? v.x;
+    const y = v.ay ?? v.y;
+    const z = v.az ?? v.z;
+    return (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) ? [x, y, z] : null;
+  }
+
+  function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec, sensitivity = 1, opts = null) {
+    if (!Number.isFinite(axIn) || !Number.isFinite(ayIn) || !Number.isFinite(azIn) || !Number.isFinite(nowSec)) {
+      return { aDom: s.aDom, vDom: s.vKal.v, jerk: s.jerk, range: s.range };
+    }
+
+    const k = s.vKal;
+    const gyroRaw = opts && opts.gyro ? normalizeVec3(opts.gyro) : null;
+    const intervalSec = (opts && Number.isFinite(opts.intervalSec) && opts.intervalSec > 0) ? opts.intervalSec : 0.02;
+
+    // Sync external mutations to s.vKal.v / s.vKal.b (e.g. initial velocity injection)
+    if (k.v !== s._lastVDom) {
+      const dv = k.v - s._lastVDom;
+      s.v3[0] += dv * s.u[0];
+      s.v3[1] += dv * s.u[1];
+      s.v3[2] += dv * s.u[2];
+      s._lastVDom = k.v;
+    }
+    if (k.b !== s._lastBDom) {
+      const db = k.b - s._lastBDom;
+      s.b3[0] += db * s.u[0];
+      s.b3[1] += db * s.u[1];
+      s.b3[2] += db * s.u[2];
+      s._lastBDom = k.b;
+    }
+
+    // Exact dt & discontinuity handling: no fake frame-0 step, no upward burst clamp.
+    let isFirstOrGap = (s.tPrev === null);
+    let dt = 0;
+    if (!isFirstOrGap) {
+      const rawDt = nowSec - s.tPrev;
+      if (!Number.isFinite(rawDt) || rawDt <= 1e-6) {
+        return { aDom: s.aDom, vDom: k.v, jerk: s.jerk, range: s.range };
+      }
+      const maxGap = Math.min(0.25, Math.max(0.1, 10 * intervalSec));
+      if (rawDt > maxGap) {
+        isFirstOrGap = true;
+      } else {
+        dt = rawDt;
+      }
+    }
     s.tPrev = nowSec;
 
-    let ax = axIn;
-    let ay = ayIn;
-    let az = azIn;
+    // Frame-0 gravity / attitude initialization when !hasLinearAcc
+    if (!hasLinearAcc && !s.gInit) {
+      const fMag = Math.hypot(axIn, ayIn, azIn);
+      s.gMag = fMag > 1.0 ? fMag : GRAVITY_NOMINAL;
+      s.g = [axIn, ayIn, azIn];
+      s.q = (gyroRaw && fMag > 1e-6) ? quatFromTwoVectors([axIn / fMag, ayIn / fMag, azIn / fMag], [0, 0, 1]) : [1, 0, 0, 0];
+      s.qInit = true;
+      s.eInt = [0, 0, 0];
+      s.gInit = true;
+    }
 
-    if (!hasLinearAcc) {
-      if (!s.gInit) {
-        s.g = [axIn, ayIn, azIn];
-        s.gInit = true;
-        ax = 0;
-        ay = 0;
-        az = 0;
-      } else {
-        const alphaG = dt / (0.6 + dt);
-        s.g[0] = (1 - alphaG) * s.g[0] + alphaG * axIn;
-        s.g[1] = (1 - alphaG) * s.g[1] + alphaG * ayIn;
-        s.g[2] = (1 - alphaG) * s.g[2] + alphaG * azIn;
-        ax = axIn - s.g[0];
-        ay = ayIn - s.g[1];
-        az = azIn - s.g[2];
+    // Orientation update (Mahony SO(3) ECF when gyro is present) + impulse-gated gravity removal
+    let ax; let ay; let az;
+    if (gyroRaw) {
+      let wx = gyroRaw[0]; let wy = gyroRaw[1]; let wz = gyroRaw[2];
+      if (!hasLinearAcc && dt > 0) {
+        const fMag = Math.hypot(axIn, ayIn, azIn);
+        if (Math.abs(fMag - s.gMag) < G_GATE && fMag > 1e-6) {
+          const fx = axIn / fMag; const fy = ayIn / fMag; const fz = azIn / fMag;
+          const [qw, qx, qy, qz] = s.q;
+          const vx = 2 * (qx * qz - qw * qy);
+          const vy = 2 * (qy * qz + qw * qx);
+          const vz = qw * qw - qx * qx - qy * qy + qz * qz;
+          const ex = fy * vz - fz * vy;
+          const ey = fz * vx - fx * vz;
+          const ez = fx * vy - fy * vx;
+          s.eInt[0] += MAHONY_KI * ex * dt;
+          s.eInt[1] += MAHONY_KI * ey * dt;
+          s.eInt[2] += MAHONY_KI * ez * dt;
+          wx += MAHONY_KP * ex + s.eInt[0];
+          wy += MAHONY_KP * ey + s.eInt[1];
+          wz += MAHONY_KP * ez + s.eInt[2];
+        }
       }
+      if (dt > 0) {
+        s.q = quatIntegrate(s.q, wx, wy, wz, dt);
+      }
+      const rw = quatRotateVec(s.q, [axIn, ayIn, azIn]);
+      ax = rw[0];
+      ay = rw[1];
+      az = hasLinearAcc ? rw[2] : (rw[2] - s.gMag);
+    } else if (hasLinearAcc) {
+      ax = axIn;
+      ay = ayIn;
+      az = azIn;
+    } else {
+      // No-gyro fallback: update gravity LPF ONLY when quasi-static so impulses never contaminate s.g
+      const fMag = Math.hypot(axIn, ayIn, azIn);
+      const innov = Math.hypot(axIn - s.g[0], ayIn - s.g[1], azIn - s.g[2]);
+      if (dt > 0 && Math.abs(fMag - s.gMag) < G_GATE && innov < G_INNOV_GATE) {
+        const alphaG = 1 - Math.exp(-dt / 0.6);
+        s.g[0] += alphaG * (axIn - s.g[0]);
+        s.g[1] += alphaG * (ayIn - s.g[1]);
+        s.g[2] += alphaG * (azIn - s.g[2]);
+        s.gMag = Math.hypot(s.g[0], s.g[1], s.g[2]);
+      }
+      ax = axIn - s.g[0];
+      ay = ayIn - s.g[1];
+      az = azIn - s.g[2];
     }
 
     const mag = Math.hypot(ax, ay, az);
     const y = ax * s.u[0] + ay * s.u[1] + az * s.u[2];
-    if (mag > 3 * s.sigmaNoise) {
+    if (dt > 0 && mag > 3 * s.sigmaNoise) {
       const etaEff = (1.5 * dt) / (1 + mag * mag);
       const ux = s.u[0] + etaEff * y * (ax - y * s.u[0]);
       const uy = s.u[1] + etaEff * y * (ay - y * s.u[1]);
@@ -361,81 +551,116 @@
       }
     }
 
-    const tauLp = 1 / (2 * Math.PI * 7);
+    // Frame-0 or post-gap anchor: zero integration
+    if (isFirstOrGap || !s.aPrev) {
+      s.aPrev = [ax, ay, az];
+      s.aDom = y;
+      s.aDomPrev = y;
+      s.jerk = 0;
+      const vDom0 = s.v3[0] * s.u[0] + s.v3[1] * s.u[1] + s.v3[2] * s.u[2];
+      k.v = vDom0;
+      s._lastVDom = vDom0;
+      return { aDom: s.aDom, vDom: k.v, jerk: s.jerk, range: s.range };
+    }
+
+    const tauLp = 1 / (2 * Math.PI * ADOM_LPF_HZ);
     const alphaLp = dt / (tauLp + dt);
     s.aDomPrev = s.aDom;
     s.aDom = (1 - alphaLp) * s.aDom + alphaLp * y;
 
-    // Canonical ZUPT-aided 2-state Kalman velocity estimator (x = [v, b]) from
-    // LPF'd dominant-axis acceleration.
-    // References:
-    // - Foxlin (2005), "Pedestrian Tracking with Shoe-Mounted Inertial Sensors" (ZUPT origin)
-    // - Skog et al. (2010), IEEE TBME, Moving-Variance (MV) zero-velocity detector
-    // - IEEE Sensors J. (2020) review, doi:10.1109/JSEN.2020.3018880
-    // - VmaxPro IMU validation, IJERPH (2021), doi:10.3390/ijerph18179170
-    //
-    // Stationary detection uses BOTH local Moving-Variance (stdA < stdGate over
-    // an 8-sample / ~160 ms window, rejecting mid-rep zero-crossings where |da/dt|
-    // is large) AND low acceleration magnitude (|aDom| < magGate). Once quiet holds
-    // for zuptSec, two canonical updates run: (1) direct stationary bias observation
-    // (aDom = b + noise) so b absorbs residual gravity/tilt offset, and (2) hard
-    // ZUPT velocity constraint (Joseph-form update with R_v = 1e-5, snapping
-    // sub-mm/s residual to 0) so rep endpoints settle cleanly with zero tail bounce.
-    const k = s.vKal;
+    // 3D Trapezoidal (Tustin) mean acceleration in world frame before projecting to u
+    const aBarX = 0.5 * (s.aPrev[0] + ax);
+    const aBarY = 0.5 * (s.aPrev[1] + ay);
+    const aBarZ = 0.5 * (s.aPrev[2] + az);
+    s.aPrev[0] = ax;
+    s.aPrev[1] = ay;
+    s.aPrev[2] = az;
+
+    // Canonical ZUPT-aided 2-state Kalman velocity estimator (Foxlin 2005; Skog et al. 2010)
     const level = VELOCITY_SENSITIVITY_LEVELS[clamp(Math.round(sensitivity) - 1, 0, VELOCITY_SENSITIVITY_LEVELS.length - 1)]
       || VELOCITY_SENSITIVITY_LEVELS[0];
-    const isUnfiltered = !Number.isFinite(level.tau) && level.zuptSec <= 0;
 
-    if (isUnfiltered) {
-      // True unfiltered mode: pure integration of raw gravity-removed y
+    if (level.unfiltered) {
+      // L5: True unfiltered 3D trapezoidal integration in world frame
       // (bypasses 7 Hz LPF aDom, bias subtraction, leak, and ZUPT).
+      s.b3[0] = 0;
+      s.b3[1] = 0;
+      s.b3[2] = 0;
       k.b = 0;
+      s._lastBDom = 0;
       k.quietDur = 0;
       k.aWin = [];
-      k.v += y * dt;
+      k.winW = 0;
+      s.v3[0] += aBarX * dt;
+      s.v3[1] += aBarY * dt;
+      s.v3[2] += aBarZ * dt;
     } else {
       const tauLeak = level.tau;
       const zuptSec = level.zuptSec;
       const decayLeak = Number.isFinite(tauLeak) ? Math.exp(-dt / tauLeak) : 1;
-      const aEff = s.aDom - k.b;
+      const aEffX = ax - s.b3[0];
+      const aEffY = ay - s.b3[1];
+      const aEffZ = az - s.b3[2];
+      const aEffMag = Math.hypot(aEffX, aEffY, aEffZ);
+      const aRawMag = Math.hypot(ax, ay, az);
+      const gNorm = gyroRaw ? Math.hypot(gyroRaw[0], gyroRaw[1], gyroRaw[2]) : 0;
 
-      // Moving-Variance (MV) sliding window (~160 ms at 50 Hz)
+      // Time-weighted Moving-Variance / SHOE sliding window (~160 ms)
       if (!Array.isArray(k.aWin)) k.aWin = [];
-      k.aWin.push(s.aDom);
-      if (k.aWin.length > 8) k.aWin.shift();
-      let meanA = 0;
-      for (let i = 0; i < k.aWin.length; i += 1) meanA += k.aWin[i];
-      meanA /= k.aWin.length;
+      k.aWin.push({ dt, ax, ay, az, g2: gNorm * gNorm });
+      k.winW = (k.winW || 0) + dt;
+      while (k.aWin.length > 2 && k.winW - k.aWin[0].dt >= SHOE_WINDOW_SEC) {
+        k.winW -= k.aWin.shift().dt;
+      }
+      let meanX = 0; let meanY = 0; let meanZ = 0; let meanG2 = 0;
+      const invW = k.winW > 1e-6 ? 1 / k.winW : 1 / Math.max(1, k.aWin.length);
+      for (let i = 0; i < k.aWin.length; i += 1) {
+        const it = k.aWin[i];
+        const w = k.winW > 1e-6 ? it.dt * invW : invW;
+        meanX += it.ax * w;
+        meanY += it.ay * w;
+        meanZ += it.az * w;
+        meanG2 += it.g2 * w;
+      }
       let varA = 0;
       for (let i = 0; i < k.aWin.length; i += 1) {
-        const d = k.aWin[i] - meanA;
-        varA += d * d;
+        const it = k.aWin[i];
+        const w = k.winW > 1e-6 ? it.dt * invW : invW;
+        const dx = it.ax - meanX;
+        const dy = it.ay - meanY;
+        const dz = it.az - meanZ;
+        varA += (dx * dx + dy * dy + dz * dz) * w;
       }
-      const stdA = Math.sqrt(varA / k.aWin.length);
+      const stdA = Math.sqrt(varA);
 
-      // --- Predict (2x2) ---
-      k.v = (k.v + aEff * dt) * decayLeak;
-      // F = [[decayLeak, -dt*decayLeak], [0, 1]]
+      // --- Predict (3D damped trapezoidal + shared 2x2 covariance) ---
+      const trapScale = 0.5 * (1 + decayLeak) * dt;
+      s.v3[0] = decayLeak * s.v3[0] + (aBarX - s.b3[0]) * trapScale;
+      s.v3[1] = decayLeak * s.v3[1] + (aBarY - s.b3[1]) * trapScale;
+      s.v3[2] = decayLeak * s.v3[2] + (aBarZ - s.b3[2]) * trapScale;
+
       const Pv1 = decayLeak * decayLeak * k.Pv
         - 2 * decayLeak * dt * decayLeak * k.Pvb
         + dt * dt * decayLeak * decayLeak * k.Pb;
       const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
       k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
       k.Pvb = Pvb1;
-      // Discrete-time bias random walk variance Q_b = sigma_bw^2 * dt (linear in dt)
       k.Pb = k.Pb + (0.03 * 0.03) * dt;
 
-      // --- Canonical ZUPT (MV stationary detector + bias observation + hard v=0 constraint) ---
+      // --- Canonical ZUPT (MV/SHOE stationary detector + 3D bias obs + Joseph hard v=0) ---
       if (zuptSec > 0) {
         const magGate = Math.min(level.gateMax, Math.max(level.gateMin, level.gateSigma * s.sigmaNoise));
-        const isQuiet = k.aWin.length >= 4 && stdA < level.stdGate && Math.abs(aEff) < magGate && Math.abs(s.aDom) < 1.5;
+        const gyroQuiet = !gyroRaw || meanG2 <= level.gyroGate * level.gyroGate;
+        const isQuiet = k.aWin.length >= 4 && stdA < level.stdGate && aEffMag < magGate && aRawMag < 1.5 && gyroQuiet;
         k.quietDur = isQuiet ? k.quietDur + dt : 0;
         if (k.quietDur >= zuptSec) {
-          // 1. Direct stationary accelerometer bias observation: when still, aDom = b + noise
+          // 1. Direct stationary bias observation: when still, aW = b3 + noise
           const Rb = Math.pow(Math.max(0.05, s.sigmaNoise), 2);
           const Sb = k.Pb + Rb;
           const Kb = k.Pb / Sb;
-          k.b = clamp(k.b + Kb * (s.aDom - k.b), -0.5, 0.5);
+          s.b3[0] = clamp(s.b3[0] + Kb * (ax - s.b3[0]), -0.5, 0.5);
+          s.b3[1] = clamp(s.b3[1] + Kb * (ay - s.b3[1]), -0.5, 0.5);
+          s.b3[2] = clamp(s.b3[2] + Kb * (az - s.b3[2]), -0.5, 0.5);
           k.Pb = Math.max(1e-8, (1 - Kb) * k.Pb);
           k.Pvb = 0;
 
@@ -444,14 +669,28 @@
           const Sv = k.Pv + Rv;
           const Kv = k.Pv / Sv;
           const oneMinusKv = 1 - Kv;
-          k.v = oneMinusKv * k.v;
+          s.v3[0] *= oneMinusKv;
+          s.v3[1] *= oneMinusKv;
+          s.v3[2] *= oneMinusKv;
           k.Pv = Math.max(1e-8, oneMinusKv * oneMinusKv * k.Pv + Kv * Kv * Rv);
-          if (Math.abs(k.v) < 1e-3) k.v = 0;
+          if (Math.hypot(s.v3[0], s.v3[1], s.v3[2]) < 1e-3) {
+            s.v3[0] = 0;
+            s.v3[1] = 0;
+            s.v3[2] = 0;
+          }
         }
       } else {
         k.quietDur = 0;
       }
     }
+
+    // Project 3D world-frame velocity & bias onto dominant axis AFTER integration
+    const vDom = s.v3[0] * s.u[0] + s.v3[1] * s.u[1] + s.v3[2] * s.u[2];
+    const bDom = s.b3[0] * s.u[0] + s.b3[1] * s.u[1] + s.b3[2] * s.u[2];
+    k.v = vDom;
+    k.b = bDom;
+    s._lastVDom = vDom;
+    s._lastBDom = bDom;
 
     const alphaJ = dt / (0.04 + dt);
     const rawJerk = (s.aDom - s.aDomPrev) / dt;
@@ -478,7 +717,7 @@
     s.smoothMaxAbs = (1 - alphaRange) * s.smoothMaxAbs + alphaRange * targetM;
     s.range = Math.max(1.0, s.smoothMaxAbs * 1.25);
 
-    return { aDom: s.aDom, vDom: s.vKal.v, jerk: s.jerk, range: s.range };
+    return { aDom: s.aDom, vDom: k.v, jerk: s.jerk, range: s.range };
   }
 
   function generateSimulatedAccelSample(scenario, tSec, repIdxRef) {
@@ -1648,10 +1887,16 @@
     analyzeSegmentedRepsAndRender(includeTrailing);
   }
 
-  function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs, totalVec = null) {
+  function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs, totalVec = null, sensorOpts = null) {
     const s = mmcLive.dsp;
     const tSec = nowMs / 1000;
-    const out = stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec, mmcLive.config.velocitySensitivity);
+    const opts = sensorOpts
+      ? {
+          gyro: sensorOpts.gyro || null,
+          intervalSec: Number.isFinite(sensorOpts.intervalSec) ? sensorOpts.intervalSec : null,
+        }
+      : null;
+    const out = stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec, mmcLive.config.velocitySensitivity, opts);
 
     const liveVel = Number.isFinite(out.vDom) ? Math.abs(out.vDom) : 0;
     mmcLive.liveVelAbs = liveVel;
@@ -1790,6 +2035,80 @@
     }
   }
 
+  function resolveMotionEventSample(ev, sensorSource = null) {
+    const lin = ev && ev.acceleration ? ev.acceleration : null;
+    const grav = ev && ev.accelerationIncludingGravity ? ev.accelerationIncludingGravity : null;
+    const linOk = Boolean(
+      lin
+      && Number.isFinite(lin.x)
+      && Number.isFinite(lin.y)
+      && Number.isFinite(lin.z)
+    );
+    const gravOk = Boolean(
+      grav
+      && Number.isFinite(grav.x)
+      && Number.isFinite(grav.y)
+      && Number.isFinite(grav.z)
+    );
+
+    let nextSource = (sensorSource === 'linear' || sensorSource === 'gravity') ? sensorSource : null;
+    if (nextSource === null) {
+      if (linOk) nextSource = 'linear';
+      else if (gravOk) nextSource = 'gravity';
+    }
+
+    let ax;
+    let ay;
+    let az;
+    let hasLinearAcc;
+    if (nextSource === 'linear') {
+      if (!linOk) return { valid: false, sensorSource: nextSource };
+      ax = lin.x;
+      ay = lin.y;
+      az = lin.z;
+      hasLinearAcc = true;
+    } else if (nextSource === 'gravity') {
+      if (!gravOk) return { valid: false, sensorSource: nextSource };
+      ax = grav.x;
+      ay = grav.y;
+      az = grav.z;
+      hasLinearAcc = false;
+    } else {
+      return { valid: false, sensorSource: null };
+    }
+
+    const totalVec = gravOk ? { ax: grav.x, ay: grav.y, az: grav.z } : { ax, ay, az };
+    const rr = ev && ev.rotationRate ? ev.rotationRate : null;
+    const gyro = (
+      rr
+      && Number.isFinite(rr.beta)
+      && Number.isFinite(rr.gamma)
+      && Number.isFinite(rr.alpha)
+    )
+      ? { x: rr.beta * DEG_TO_RAD, y: rr.gamma * DEG_TO_RAD, z: rr.alpha * DEG_TO_RAD }
+      : null;
+
+    let intervalSec = null;
+    if (ev && Number.isFinite(ev.interval) && ev.interval > 0) {
+      const cand = ev.interval > 1 ? ev.interval / 1000 : ev.interval;
+      if (cand >= 0.001 && cand <= 0.25) {
+        intervalSec = cand;
+      }
+    }
+
+    return {
+      valid: true,
+      sensorSource: nextSource,
+      ax,
+      ay,
+      az,
+      hasLinearAcc,
+      totalVec,
+      gyro,
+      intervalSec,
+    };
+  }
+
   async function startMotionSensor({ skipPermission = false } = {}) {
     stopMotionTracking();
     if (!skipPermission) {
@@ -1801,33 +2120,24 @@
     }
 
     resetMmcSession();
+    mmcLive.dsp.sensorSource = null;
     mmcLive.motionListening = true;
     if (typeof document !== 'undefined' && document.body) {
       document.body.classList.add('is-sensing');
     }
 
     mmcLive.motionHandler = (ev) => {
-      const lin = ev.acceleration;
-      const grav = ev.accelerationIncludingGravity;
-      const hasLin = Boolean(
-        lin
-        && Number.isFinite(lin.x)
-        && Number.isFinite(lin.y)
-        && Number.isFinite(lin.z)
-        && (Math.abs(lin.x) + Math.abs(lin.y) + Math.abs(lin.z) > 1e-4)
-      );
-      const src = hasLin ? lin : grav;
-      if (!src) return;
-      const tot = (grav && Number.isFinite(grav.x) && Number.isFinite(grav.y) && Number.isFinite(grav.z))
-        ? grav
-        : src;
+      const sample = resolveMotionEventSample(ev, mmcLive.dsp.sensorSource);
+      mmcLive.dsp.sensorSource = sample.sensorSource;
+      if (!sample.valid) return;
       ingestAccelerationSample(
-        src.x || 0,
-        src.y || 0,
-        src.z || 0,
-        hasLin,
+        sample.ax,
+        sample.ay,
+        sample.az,
+        sample.hasLinearAcc,
         performance.now(),
-        { ax: tot.x || 0, ay: tot.y || 0, az: tot.z || 0 }
+        sample.totalVec,
+        { gyro: sample.gyro, intervalSec: sample.intervalSec }
       );
     };
     window.addEventListener('devicemotion', mmcLive.motionHandler);
@@ -3101,6 +3411,7 @@
       createInertialState,
       resetVelocityState,
       stepInertialSample,
+      resolveMotionEventSample,
       generateSimulatedAccelSample,
       accelToColor,
       normalizeExerciseKey,

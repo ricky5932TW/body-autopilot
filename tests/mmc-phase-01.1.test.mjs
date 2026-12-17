@@ -80,8 +80,7 @@ test('MMC-03: evaluateWarningLight triggers on dominant-axis velocity with exact
   assert.equal(trainer.evaluateWarningLight(0.8, Infinity), 'working');
 });
 
-test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deterministic 10-sample stream', () => {
-  const state = trainer.createInertialState();
+test('MMC-03 (D-07): stepInertialSample is deterministically repeatable with exact frame-0 anchor and 1-step trapezoidal identity', () => {
   const samples = [
     [0.1, 0.2, 0.05, 0.02],
     [0.3, 1.1, 0.4, 0.04],
@@ -94,26 +93,30 @@ test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deter
     [-0.5, -2.1, -0.6, 0.18],
     [-0.1, -0.4, -0.1, 0.20],
   ];
-  const expected = [
-    { aDom: 0.09359698258904876, vDom: 0.0017280180920083252, jerk: 1.5599497098174795, range: 1.237549409101498 },
-    { aDom: 0.5645784110799434, vDom: 0.012018592949282522, jerk: 8.8896569480599, range: 1.2317051629998323 },
-    { aDom: 1.4266416125290267, vDom: 0.03743368347126853, jerk: 20.294157989524656, range: 1.3420245335321226 },
-    { aDom: 2.4546622683119086, vDom: 0.07987442241253562, jerk: 30.66311625606447, range: 1.6872851939036755 },
-    { aDom: 2.6762527997851313, vDom: 0.12314323911809578, jerk: 24.13525302859669, range: 2.0188913550692233 },
-    { aDom: 1.8972887210543905, vDom: 0.14870390162131847, jerk: 3.107434040218781, range: 2.183816804009719 },
-    { aDom: 0.43912626482638917, vDom: 0.14537829502188815, jerk: -22.23108491032083, range: 2.3157571631621154 },
-    { aDom: -1.4313381038354551, vDom: 0.10777524852739265, jerk: -45.9951294179113, range: 2.4213094504840327 },
-    { aDom: -1.762388311524549, vDom: 0.06695130447053729, jerk: -36.18092307342577, range: 2.5057512803415665 },
-    { aDom: -1.1284403517995731, vDom: 0.04097020887529216, jerk: -13.554816053534244, range: 2.5733047442275936 },
-  ];
 
-  samples.forEach(([ax, ay, az, ts], idx) => {
-    const actual = trainer.stepInertialSample(state, ax, ay, az, true, ts);
-    assert.equal(actual.aDom, expected[idx].aDom);
-    assert.equal(actual.vDom, expected[idx].vDom);
-    assert.equal(actual.jerk, expected[idx].jerk);
-    assert.equal(actual.range, expected[idx].range);
-  });
+  const run = (level) => {
+    const s = trainer.createInertialState();
+    return samples.map(([ax, ay, az, ts]) => trainer.stepInertialSample(s, ax, ay, az, true, ts, level));
+  };
+
+  // Byte-identical repeatability across independent runs
+  const runA = run(1);
+  const runB = run(1);
+  assert.deepEqual(runA, runB);
+
+  // Frame-0 anchor: aDom = y0 (u=[0,1,0]), zero integration (vDom=0), jerk=0
+  assert.equal(runA[0].aDom, samples[0][1]);
+  assert.equal(runA[0].vDom, 0);
+  assert.equal(runA[0].jerk, 0);
+
+  // Analytic 1-step trapezoidal identity on L5 (aligned along y)
+  const sTrap = trainer.createInertialState();
+  const f0 = trainer.stepInertialSample(sTrap, 0, 0.2, 0, true, 0.00, 5);
+  const f1 = trainer.stepInertialSample(sTrap, 0, 1.2, 0, true, 0.02, 5);
+  assert.equal(f0.aDom, 0.2);
+  assert.equal(f0.vDom, 0);
+  assert.equal(f0.jerk, 0);
+  assert.ok(Math.abs(f1.vDom - 0.5 * (0.2 + 1.2) * 0.02) < 1e-12);
 });
 
 test('MMC-03 (velocity trigger): ZUPT Kalman estimator is sensitive, drift-bounded, and bias-aware', () => {
@@ -247,11 +250,183 @@ test('MMC-03 (canonical ZUPT): MV stationary detector absorbs residual bias, zer
 
   const sPure = trainer.createInertialState();
   let outPure = null;
-  for (let i = 1; i <= 50; i += 1) {
+  for (let i = 0; i <= 50; i += 1) {
     outPure = trainer.stepInertialSample(sPure, 0, 0.5, 0, true, i * 0.02, 5);
   }
-  assert.ok(Math.abs(outPure.vDom - 0.5) < 1e-9, `L5 must integrate raw y directly without LPF/leak (got ${outPure.vDom})`);
+  assert.ok(Math.abs(outPure.vDom - 0.5) < 1e-12, `L5 must integrate raw y directly without LPF/leak (got ${outPure.vDom})`);
   assert.equal(sPure.vKal.b, 0);
+});
+
+test('MMC-03 (analytic): frame-0 zero integration preserves v0 and tilted-rest !hasLinearAcc stays zero', () => {
+  const s = trainer.createInertialState();
+  trainer.resetVelocityState(s, 1.5);
+  const f0 = trainer.stepInertialSample(s, 0, 4.0, 0, true, 10.0, 5);
+  assert.equal(f0.aDom, 4.0);
+  assert.ok(Math.abs(f0.vDom - 1.5) < 1e-12);
+  assert.equal(f0.jerk, 0);
+
+  // Tilted rest with !hasLinearAcc (both no-gyro and zero-gyro) cancels gravity identically
+  const g = 9.80665;
+  const theta = Math.PI / 6;
+  for (const opts of [null, { gyro: { x: 0, y: 0, z: 0 } }]) {
+    const sTilt = trainer.createInertialState();
+    for (let i = 0; i <= 50; i += 1) {
+      const out = trainer.stepInertialSample(sTilt, 0, g * Math.sin(theta), g * Math.cos(theta), false, i * 0.02, 5, opts);
+      assert.ok(Math.abs(out.aDom) < 1e-12, `tilted rest aDom must stay ~0 (got ${out.aDom})`);
+      assert.ok(Math.abs(out.vDom) < 1e-12, `tilted rest vDom must stay ~0 (got ${out.vDom})`);
+    }
+  }
+});
+
+test('MMC-03 (analytic): duplicate dt=0 drop, 1 ms burst exactness, and dropout gap re-anchor', () => {
+  // Duplicate dt=0 drop
+  const sDup = trainer.createInertialState();
+  trainer.stepInertialSample(sDup, 0, 2.0, 0, true, 1.00, 5);
+  const r1 = trainer.stepInertialSample(sDup, 0, 2.0, 0, true, 1.02, 5);
+  assert.ok(Math.abs(r1.vDom - 0.04) < 1e-12);
+  const rDup = trainer.stepInertialSample(sDup, 0, 50.0, 0, true, 1.02, 5);
+  assert.ok(Math.abs(rDup.vDom - 0.04) < 1e-12);
+  const r2 = trainer.stepInertialSample(sDup, 0, 2.0, 0, true, 1.04, 5);
+  assert.ok(Math.abs(r2.vDom - 0.08) < 1e-12);
+
+  // 1 ms burst: 100 * 0.001 s at a = 2 m/s^2 => exact 0.2 m/s (no 5 ms floor inflation)
+  const sBurst = trainer.createInertialState();
+  let burstOut = null;
+  for (let i = 0; i <= 100; i += 1) {
+    burstOut = trainer.stepInertialSample(sBurst, 0, 2.0, 0, true, i * 0.001, 5);
+  }
+  assert.ok(Math.abs(burstOut.vDom - 0.2) < 1e-12, `1 ms burst must integrate exact 0.2 (got ${burstOut.vDom})`);
+
+  // Dropout gap re-anchor: no integration across multi-second gap
+  const sGap = trainer.createInertialState();
+  trainer.stepInertialSample(sGap, 0, 1.0, 0, true, 0.00, 5);
+  const preGap = trainer.stepInertialSample(sGap, 0, 1.0, 0, true, 0.02, 5);
+  assert.ok(Math.abs(preGap.vDom - 0.02) < 1e-12);
+  const atGap = trainer.stepInertialSample(sGap, 0, 5.0, 0, true, 2.02, 5);
+  assert.ok(Math.abs(atGap.vDom - 0.02) < 1e-12);
+  assert.equal(atGap.jerk, 0);
+  const postGap = trainer.stepInertialSample(sGap, 0, 5.0, 0, true, 2.04, 5);
+  assert.ok(Math.abs(postGap.vDom - 0.12) < 1e-12);
+});
+
+test('MMC-03 (analytic): resolveMotionEventSample session-locks linear at (0,0,0), falls back on null, converts gyro, and normalizes interval', () => {
+  const DEG2RAD = Math.PI / 180;
+
+  // Session lock to linear even when stationary (0,0,0)
+  const s1 = trainer.resolveMotionEventSample({
+    acceleration: { x: 0, y: 0, z: 0 },
+    accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 },
+    rotationRate: { alpha: 180, beta: 90, gamma: -45 },
+    interval: 16,
+  }, null);
+  assert.equal(s1.valid, true);
+  assert.equal(s1.sensorSource, 'linear');
+  assert.equal(s1.hasLinearAcc, true);
+  assert.equal(s1.ax, 0);
+  assert.equal(s1.ay, 0);
+  assert.equal(s1.az, 0);
+  assert.ok(Math.abs(s1.gyro.x - 90 * DEG2RAD) < 1e-12);
+  assert.ok(Math.abs(s1.gyro.y - (-45 * DEG2RAD)) < 1e-12);
+  assert.ok(Math.abs(s1.gyro.z - 180 * DEG2RAD) < 1e-12);
+  assert.ok(Math.abs(s1.intervalSec - 0.016) < 1e-12);
+
+  // Subsequent zero-acceleration frame stays locked to linear; Safari-style seconds interval preserved
+  const s2 = trainer.resolveMotionEventSample({
+    acceleration: { x: 0, y: 0, z: 0 },
+    accelerationIncludingGravity: { x: 0, y: 0, z: 9.81 },
+    interval: 0.016,
+  }, s1.sensorSource);
+  assert.equal(s2.valid, true);
+  assert.equal(s2.sensorSource, 'linear');
+  assert.equal(s2.hasLinearAcc, true);
+  assert.ok(Math.abs(s2.intervalSec - 0.016) < 1e-12);
+
+  // Null linear acceleration locks to gravity
+  const s3 = trainer.resolveMotionEventSample({
+    acceleration: { x: null, y: null, z: null },
+    accelerationIncludingGravity: { x: 0.3, y: 9.8, z: -0.2 },
+    interval: 20,
+  }, null);
+  assert.equal(s3.valid, true);
+  assert.equal(s3.sensorSource, 'gravity');
+  assert.equal(s3.hasLinearAcc, false);
+  assert.equal(s3.ax, 0.3);
+  assert.equal(s3.ay, 9.8);
+  assert.equal(s3.az, -0.2);
+  assert.ok(Math.abs(s3.intervalSec - 0.02) < 1e-12);
+});
+
+test('MMC-03 (analytic): 3D projection invariance, world-frame gyro invariance, and trapezoidal linear-ramp exactness', () => {
+  // 3D projection invariance when s.u rotates during stationary coast
+  const sRotU = trainer.createInertialState();
+  trainer.resetVelocityState(sRotU, 2.0);
+  trainer.stepInertialSample(sRotU, 0, 0, 0, true, 0.00, 5);
+  const phi = Math.PI / 4;
+  sRotU.u = [Math.sin(phi), Math.cos(phi), 0];
+  const outU = trainer.stepInertialSample(sRotU, 0, 0, 0, true, 0.02, 5);
+  assert.ok(Math.abs(Math.hypot(sRotU.v3[0], sRotU.v3[1], sRotU.v3[2]) - 2.0) < 1e-12);
+  assert.ok(Math.abs(outU.vDom - 2.0 * Math.cos(phi)) < 1e-12);
+
+  // World-frame gyro invariance: constant world a_W=[0,1,0] while rotating at pi/2 rad/s about Z
+  const omegaZ = Math.PI / 2;
+  const dtGyro = 0.002;
+  const sGyro = trainer.createInertialState();
+  let gyroOut = null;
+  for (let i = 0; i <= 500; i += 1) {
+    const t = i * dtGyro;
+    const ang = omegaZ * t;
+    gyroOut = trainer.stepInertialSample(
+      sGyro,
+      Math.sin(ang),
+      Math.cos(ang),
+      0,
+      true,
+      t,
+      5,
+      { gyro: { x: 0, y: 0, z: omegaZ } }
+    );
+  }
+  assert.ok(Math.abs(gyroOut.vDom - 1.0) < 1e-3, `world-frame gyro vDom must equal 1.0 (got ${gyroOut.vDom})`);
+
+  // Trapezoidal exactness on linear ramp a(t) = 3t over [0, 1] => exact integral = 1.5
+  const sRamp = trainer.createInertialState();
+  let rampOut = null;
+  for (let i = 0; i <= 50; i += 1) {
+    const t = i * 0.02;
+    rampOut = trainer.stepInertialSample(sRamp, 0, 3 * t, 0, true, t, 5);
+  }
+  assert.ok(Math.abs(rampOut.vDom - 1.5) < 1e-12, `trapezoidal ramp integral must equal 1.5 (got ${rampOut.vDom})`);
+});
+
+test('MMC-03 (analytic): L5 stationary hold preserves v0=2.0 and !hasLinearAcc impulse has zero gravity-LPF rebound', () => {
+  // L5 stationary hold with initial velocity v0 = 2.0 (both linear and gravity-included streams)
+  for (const [hasLin, az] of [[true, 0], [false, 9.80665]]) {
+    const sHold = trainer.createInertialState();
+    trainer.resetVelocityState(sHold, 2.0);
+    for (let i = 0; i <= 200; i += 1) {
+      const out = trainer.stepInertialSample(sHold, 0, 0, az, hasLin, i * 0.02, 5);
+      assert.ok(Math.abs(out.vDom - 2.0) < 1e-12, `L5 stationary hold (hasLin=${hasLin}) drifted to ${out.vDom}`);
+    }
+  }
+
+  // !hasLinearAcc impulse on horizontal phone (gravity on Z): impulse-gated s.g produces zero post-impulse rebound
+  const g = 9.80665;
+  const A = 4.0;
+  const dt = 0.005;
+  const stepsImpulse = 100; // 0.5 s => exact integral A * T = 2.0 m/s
+  const sImp = trainer.createInertialState();
+  trainer.stepInertialSample(sImp, 0, 0, g, false, 0, 5);
+  let outAtEnd = null;
+  for (let i = 1; i <= stepsImpulse; i += 1) {
+    outAtEnd = trainer.stepInertialSample(sImp, 0, A, g, false, i * dt, 5);
+  }
+  // Transition back to stationary at i = stepsImpulse + 1 completes the symmetric trapezoidal area A * T = 2.0
+  const outSettled = trainer.stepInertialSample(sImp, 0, 0, g, false, (stepsImpulse + 1) * dt, 5);
+  assert.ok(Math.abs(outSettled.vDom - 2.0) < 1e-12, `impulse integral must equal 2.0 (got ${outSettled.vDom})`);
+  for (let i = 2; i <= 200; i += 1) {
+    const outRest = trainer.stepInertialSample(sImp, 0, 0, g, false, (stepsImpulse + i) * dt, 5);
+    assert.ok(Math.abs(outRest.vDom - 2.0) < 1e-12, `post-impulse rest must not rebound (got ${outRest.vDom})`);
+  }
 });
 
 test('MMC-06: normalizeExerciseKey trims, lowercases ASCII, and falls back to 未命名動作', () => {
