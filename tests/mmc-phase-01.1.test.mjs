@@ -33,7 +33,7 @@ test('MMC-03: app.js DEFAULT_MMC_CONFIG and sanitizeMmcConfig validate velocityT
   assert.equal(defaults.velocityThreshold, 0.7);
   assert.equal(defaults.restLightStyle, 'resting_dim');
 
-  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.1 }).velocityThreshold, 0.3);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.05 }).velocityThreshold, 0.1);
   assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 2.0 }).velocityThreshold, 1.5);
   assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.72 }).velocityThreshold, 0.7);
   assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.68 }).velocityThreshold, 0.7);
@@ -95,16 +95,16 @@ test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deter
     [-0.1, -0.4, -0.1, 0.20],
   ];
   const expected = [
-    { aDom: 0.09359698258904876, vDom: 0.0018109054797332796, jerk: 1.5599497098174795, range: 1.237549409101498 },
-    { aDom: 0.5645784110799434, vDom: 0.012617523900503788, jerk: 8.8896569480599, range: 1.2317051629998323 },
-    { aDom: 1.4266416125290267, vDom: 0.03940630740413012, jerk: 20.294157989524656, range: 1.3420245335321226 },
-    { aDom: 2.4546622683119086, vDom: 0.08435744695463579, jerk: 30.66311625606447, range: 1.6872851939036755 },
-    { aDom: 2.6762527997851313, vDom: 0.13069686442821116, jerk: 24.13525302859669, range: 2.0188913550692233 },
-    { aDom: 1.8972887210543905, vDom: 0.15897639056021298, jerk: 3.107434040218781, range: 2.183816804009719 },
-    { aDom: 0.43912626482638917, vDom: 0.15721969685533121, jerk: -22.23108491032083, range: 2.3157571631621154 },
-    { aDom: -1.4313381038354551, vDom: 0.11938673166607308, jerk: -45.9951294179113, range: 2.4213094504840327 },
-    { aDom: -1.762388311524549, vDom: 0.07758860066713041, jerk: -36.18092307342577, range: 2.5057512803415665 },
-    { aDom: -1.1284403517995731, vDom: 0.050751721733068383, jerk: -13.554816053534244, range: 2.5733047442275936 },
+    { aDom: 0.09359698258904876, vDom: 0.0018348727631860213, jerk: 1.5599497098174795, range: 1.237549409101498 },
+    { aDom: 0.5645784110799434, vDom: 0.012866520038525567, jerk: 8.8896569480599, range: 1.2317051629998323 },
+    { aDom: 1.4266416125290267, vDom: 0.040579590189540778, jerk: 20.294157989524656, range: 1.3420245335321226 },
+    { aDom: 2.4546622683119086, vDom: 0.087897194443429361, jerk: 30.66311625606447, range: 1.6872851939036755 },
+    { aDom: 2.6762527997851313, vDom: 0.13862190225649285, jerk: 24.13525302859669, range: 2.0188913550692233 },
+    { aDom: 1.8972887210543905, vDom: 0.17307140242822067, jerk: 3.107434040218781, range: 2.183816804009719 },
+    { aDom: 0.43912626482638917, vDom: 0.17825297869142098, jerk: -22.23108491032083, range: 2.3157571631621154 },
+    { aDom: -1.4313381038354551, vDom: 0.14666341901764979, jerk: -45.9951294179113, range: 2.4213094504840327 },
+    { aDom: -1.762388311524549, vDom: 0.10920947504757918, jerk: -36.18092307342577, range: 2.5057512803415665 },
+    { aDom: -1.1284403517995731, vDom: 0.084925067839369289, jerk: -13.554816053534244, range: 2.5733047442275936 },
   ];
 
   samples.forEach(([ax, ay, az, ts], idx) => {
@@ -116,37 +116,64 @@ test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deter
   });
 });
 
-test('MMC-03 (velocity trigger): leaky integrator vDom follows dv/dt = (aDom - vDom)/tau with tau = 0.30 s', () => {
-  // Closed-form single step: v1 = v0 * e^(-dt/tau) + aDom * (1 - e^(-dt/tau)) * tau
-  const tau = 0.3;
-  const dt = 0.02;
-  const decay = Math.exp(-dt / tau);
-
+test('MMC-03 (velocity trigger): ZUPT Kalman estimator is sensitive, drift-bounded, and bias-aware', () => {
+  // Set-boundary reset keeps the learned bias but zeroes velocity + covariance.
   const state = trainer.createInertialState();
-  assert.equal(state.vDom, 0);
+  assert.equal(state.vKal.v, 0);
+  assert.equal(state.vKal.b, 0);
 
   // Input aligned with the initial PCA axis u = [0, 1, 0] so y == ay directly.
-  const out = trainer.stepInertialSample(state, 0, 0.5, 0, true, dt);
-  assert.ok(Math.abs(out.vDom - out.aDom * (1 - decay) * tau) < 1e-12);
-
-  // Steady state under constant acceleration converges to aDom * tau
-  const steady = trainer.createInertialState();
-  let last = null;
   for (let i = 1; i <= 300; i += 1) {
-    last = trainer.stepInertialSample(steady, 0, 2, 0, true, i * dt);
+    trainer.stepInertialSample(state, 0, 2, 0, true, i * 0.02);
   }
-  // aDom converges to 2 after the 7 Hz LPF settles; vDom settles at aDom * tau = 0.6 m/s
-  assert.ok(Math.abs(steady.aDom - 2) < 1e-6);
-  assert.ok(Math.abs(last.vDom - 0.6) < 1e-4);
+  assert.ok(state.vKal.v > 0.1, `steady-state velocity must track constant accel (got ${state.vKal.v})`);
 
-  // Drift safety: constant small bias (gravity residual) decays to a bounded
-  // steady state (bias * tau) instead of ramping to infinity like pure integration.
+  // ZUPT: after sustained deep quiet (rest between sets), velocity re-anchors to
+  // ~0 and bias converges toward the constant input residual. During the first
+  // moments of quiet the prediction step still pushes v with (aDom - b), so the
+  // anchor converges over ~2 s; the bounded transient is covered by the drift
+  // test below.
+  const t0 = 300 * 0.02;
+  for (let i = 1; i <= 200; i += 1) {
+    trainer.stepInertialSample(state, 0, 0, 0, true, t0 + i * 0.02);
+  }
+  assert.ok(Math.abs(state.vKal.v) < 0.05, `ZUPT must re-anchor velocity to ~0 (got ${state.vKal.v})`);
+
+  // Sensitivity: on a 2 s sinusoid rep the Kalman peak must reach >= 0.85x the
+  // theoretical peak |v| = A/omega (the old 0.3 s leaky integrator gave ~0.69x).
+  // ZUPT never fires here: |aDom| only dips below 0.35 m/s² for < 0.35 s at the
+  // mid-rep velocity peak, exactly the sustained-gate design goal.
+  const A = 1.5;
+  const omega = Math.PI; // 2 s period
+  const sens = trainer.createInertialState();
+  let peak = 0;
+  let quietMax = 0;
+  for (let i = 1; i <= 400; i += 1) {
+    const t = i * 0.02;
+    const out = trainer.stepInertialSample(sens, 0, A * Math.sin(omega * t), 0, true, t);
+    peak = Math.max(peak, Math.abs(out.vDom));
+    quietMax = Math.max(quietMax, sens.vKal.quietDur);
+  }
+  const theoretical = A / omega;
+  assert.ok(peak >= 0.85 * theoretical, `Kalman peak ${peak.toFixed(4)} must reach >= 0.85x theoretical ${theoretical.toFixed(4)}`);
+  assert.ok(quietMax < 0.35, `ZUPT must not fire at mid-rep velocity peak (max quiet ${quietMax.toFixed(3)} s)`);
+
+  // Drift safety: constant small bias is absorbed by the bias state — velocity
+  // stays ~0 while b converges to the input residual.
   const drift = trainer.createInertialState();
   let driftLast = null;
   for (let i = 1; i <= 1500; i += 1) {
-    driftLast = trainer.stepInertialSample(drift, 0, 0.05, 0, true, i * dt);
+    driftLast = trainer.stepInertialSample(drift, 0, 0.05, 0, true, i * 0.02);
   }
-  assert.ok(Math.abs(driftLast.vDom) <= 0.05 * tau + 1e-3);
+  assert.ok(Math.abs(driftLast.vDom) <= 0.01, `drift velocity ${driftLast.vDom} must stay ~0`);
+  assert.ok(Math.abs(drift.vKal.b - 0.05) <= 0.01, `bias must converge to the residual (got ${drift.vKal.b})`);
+
+  // resetVelocityState zeroes v/P/quiet but preserves the learned bias.
+  const biasBefore = state.vKal.b;
+  trainer.resetVelocityState(state);
+  assert.equal(state.vKal.v, 0);
+  assert.equal(state.vKal.quietDur, 0);
+  assert.equal(state.vKal.b, biasBefore);
 });
 
 test('MMC-06: normalizeExerciseKey trims, lowercases ASCII, and falls back to 未命名動作', () => {

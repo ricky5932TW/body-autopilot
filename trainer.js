@@ -273,7 +273,16 @@
       u: [0, 1, 0],
       aDom: 0,
       aDomPrev: 0,
-      vDom: 0,
+      // ZUPT-aided 2-state Kalman velocity estimator: x = [v, b] where v is the
+      // dominant-axis velocity (m/s) and b the residual acceleration bias (m/s²).
+      vKal: {
+        v: 0,
+        b: 0,
+        Pv: 0.0025,
+        Pb: 0.01,
+        Pvb: 0,
+        quietDur: 0,
+      },
       jerk: 0,
       muNoise: 0,
       madNoise: 0.08,
@@ -282,6 +291,17 @@
       range: 1.25,
       buf: [],
     };
+  }
+
+  // Reset the velocity/bias covariance estimator between sets while keeping the
+  // learned residual bias b (a device property that stays valid across sets).
+  function resetVelocityState(s) {
+    if (!s || !s.vKal) return;
+    s.vKal.v = 0;
+    s.vKal.Pv = 0.0025;
+    s.vKal.Pb = 0.01;
+    s.vKal.Pvb = 0;
+    s.vKal.quietDur = 0;
   }
 
   // Pure DSP conditioning only (gravity LPF removal, Oja PCA u, 7Hz LPF aDom, jerk, rolling buf, auto-range)
@@ -331,13 +351,54 @@
     s.aDomPrev = s.aDom;
     s.aDom = (1 - alphaLp) * s.aDom + alphaLp * y;
 
-    // Leaky integrator on the LPF'd dominant-axis acceleration -> velocity (m/s).
-    // Closed-form step of dv/dt = (aDom - vDom) / tau with tau = 0.30 s (~0.53 Hz
-    // corner): passes typical controlled rep-speed peaks while bleeding off the
-    // slow drift caused by residual gravity / axis misalignment.
-    const tauV = 0.3;
-    const decayV = Math.exp(-dt / tauV);
-    s.vDom = s.vDom * decayV + s.aDom * (1 - decayV) * tauV;
+    // ZUPT-aided 2-state Kalman velocity estimate from the LPF'd dominant-axis
+    // acceleration. Prediction uses a light leak (tau 1.0 s) that bounds drift at
+    // eps*tau while recovering ~95% of true peak velocity on 2 s reps (the old
+    // 0.3 s leaky integrator only passed ~69%); the ZUPT pseudo-measurement
+    // (v = 0 while stationarily quiet for >= 0.35 s) re-anchors v and lets the
+    // bias state b absorb residual gravity / axis misalignment between reps.
+    const k = s.vKal;
+    const tauLeak = 1.0;
+    const decayLeak = Math.exp(-dt / tauLeak);
+    const aEff = s.aDom - k.b;
+
+    // --- Predict (2x2, by hand) ---
+    k.v = (k.v + aEff * dt) * decayLeak;
+    // F = [[decayLeak, -dt*decayLeak], [0, 1]]
+    const Pv1 = decayLeak * decayLeak * k.Pv
+      - 2 * decayLeak * dt * decayLeak * k.Pvb
+      + dt * dt * decayLeak * decayLeak * k.Pb;
+    const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
+    k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
+    k.Pvb = Pvb1;
+    k.Pb = k.Pb + (0.002 * dt) * (0.002 * dt);
+
+    // --- ZUPT gate: sustained near-zero aDom (quiet between reps), NOT the
+    // instantaneous zero-crossing at mid-rep max speed. Gate ceiling 0.6 m/s²:
+    // sigmaNoise adapts up to 0.5, and 4*sigma would then swallow entire
+    // low-amplitude rep signals as "quiet"; the cap keeps the gate below any
+    // meaningful rep acceleration while still anchoring during true rest. ---
+    const quietGate = Math.abs(s.aDom) < Math.min(0.6, Math.max(0.35, 2.5 * s.sigmaNoise));
+    k.quietDur = quietGate ? k.quietDur + dt : 0;
+    if (k.quietDur >= 0.35) {
+      // z = 0, H = [1, 0], R = 0.02^2. Joseph-free scalar update; both state
+      // components move ALONG the innovation (b's cross term Pvb carries the
+      // bias correction; note Kb can be negative, which is the correct sign for
+      // b to absorb the residual that explains why v is stuck away from 0).
+      const S = k.Pv + 0.0004;
+      const Kv = k.Pv / S;
+      const Kb = k.Pvb / S;
+      const innovation = -k.v;
+      k.v += Kv * innovation;
+      k.b += Kb * innovation;
+      const Pv2 = (1 - Kv) * k.Pv;
+      const Pvb2 = (1 - Kv) * k.Pvb;
+      k.Pb = k.Pb - Kb * k.Pvb;
+      k.Pv = Math.max(1e-8, Pv2);
+      k.Pvb = Pvb2;
+      // Soft bias constraint: keep b within a physically plausible residual range.
+      k.b = clamp(k.b, -0.5, 0.5);
+    }
 
     const alphaJ = dt / (0.04 + dt);
     const rawJerk = (s.aDom - s.aDomPrev) / dt;
@@ -364,7 +425,7 @@
     s.smoothMaxAbs = (1 - alphaRange) * s.smoothMaxAbs + alphaRange * targetM;
     s.range = Math.max(1.0, s.smoothMaxAbs * 1.25);
 
-    return { aDom: s.aDom, vDom: s.vDom, jerk: s.jerk, range: s.range };
+    return { aDom: s.aDom, vDom: s.vKal.v, jerk: s.jerk, range: s.range };
   }
 
   function generateSimulatedAccelSample(scenario, tSec, repIdxRef) {
@@ -678,7 +739,7 @@
     const rawVel = hasVel ? Number(src.velocityThreshold) : NaN;
     // Round to 0.05 m/s steps so the 0.05-step slider always lands on exact values.
     const velocityThreshold = Number.isFinite(rawVel)
-      ? Math.round(clamp(rawVel, 0.3, 1.5) * 20) / 20
+      ? Math.round(clamp(rawVel, 0.1, 1.5) * 20) / 20
       : DEFAULT_MMC_CONFIG.velocityThreshold;
     const restLightStyle = src.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim';
     return {
@@ -1854,6 +1915,7 @@
     mmcLive.setNum = 1;
     mmcLive.setSaved = false;
     mmcLive.liveVelAbs = 0;
+    resetVelocityState(mmcLive.dsp);
     mmcLive.lastRepDisplayed = 0;
     mmcLive.sessionStats = { sets: 0, reps: 0, activeTutSec: 0 };
 
@@ -1873,6 +1935,7 @@
       mmcLive.setNum += 1;
       mmcLive.setSaved = false;
       mmcLive.liveVelAbs = 0;
+      resetVelocityState(mmcLive.dsp);
       mmcLive.lastRepDisplayed = 0;
       const ok = await startMotionSensor();
       if (ok) { setMmcLightMode('working'); }
@@ -2968,6 +3031,7 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       createInertialState,
+      resetVelocityState,
       stepInertialSample,
       generateSimulatedAccelSample,
       accelToColor,

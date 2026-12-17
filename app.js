@@ -139,9 +139,9 @@
     // Velocity threshold (m/s) replaced the legacy accelThreshold (m/s²): the units
     // are incompatible, so stored legacy values are intentionally NOT reused.
     const fbVel = Number.isFinite(Number(fallback.velocityThreshold))
-      ? clamp(Number(fallback.velocityThreshold), 0.3, 1.5)
+      ? clamp(Number(fallback.velocityThreshold), 0.1, 1.5)
       : DEFAULT_MMC_CONFIG.velocityThreshold;
-    const velocityThreshold = Math.round(numOr(src.velocityThreshold, 0.3, 1.5, fbVel) * 20) / 20;
+    const velocityThreshold = Math.round(numOr(src.velocityThreshold, 0.1, 1.5, fbVel) * 20) / 20;
     const restLightStyle = src.restLightStyle === 'resting_off' || src.restLightStyle === 'resting_dim'
       ? src.restLightStyle
       : (fallback.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim');
