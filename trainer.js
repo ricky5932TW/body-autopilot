@@ -1632,16 +1632,16 @@
   function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs, totalVec = null) {
     const s = mmcLive.dsp;
     const tSec = nowMs / 1000;
-    stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec, mmcLive.config.velocitySensitivity);
+    const out = stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec, mmcLive.config.velocitySensitivity);
 
-    const liveVelAbs = Number.isFinite(s.vDom) ? Math.abs(s.vDom) : 0;
-    mmcLive.liveVelAbs = liveVelAbs;
+    const liveVel = Number.isFinite(out.vDom) ? Math.abs(out.vDom) : 0;
+    mmcLive.liveVelAbs = liveVel;
     if (mmcLive.uiMode === 'working' || mmcLive.uiMode === 'warning') {
-      const nextLight = evaluateWarningLight(s.vDom, mmcLive.config.velocityThreshold);
+      const nextLight = evaluateWarningLight(out.vDom, mmcLive.config.velocityThreshold);
       if (nextLight !== mmcLive.uiMode) {
         setMmcLightMode(nextLight);
       } else {
-        updateMmcVelMeter(liveVelAbs);
+        updateMmcVelMeter(liveVel);
       }
     }
 
