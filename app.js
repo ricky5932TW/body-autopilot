@@ -13,6 +13,8 @@
     maxExceedPct: 20,
     maxLogJerk: 0.45,
     phaseOrder: 'con_first',
+    accelThreshold: 3.5,
+    restLightStyle: 'resting_dim',
   });
 
   const SCHEDULE_LABELS = {
@@ -134,7 +136,14 @@
     const phaseOrder = src.phaseOrder === 'ecc_first' || src.phaseOrder === 'con_first'
       ? src.phaseOrder
       : (fallback.phaseOrder === 'ecc_first' ? 'ecc_first' : 'con_first');
-    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder };
+    const fbAccel = Number.isFinite(Number(fallback.accelThreshold))
+      ? clamp(Number(fallback.accelThreshold), 1.5, 8.0)
+      : DEFAULT_MMC_CONFIG.accelThreshold;
+    const accelThreshold = Math.round(numOr(src.accelThreshold, 1.5, 8.0, fbAccel) * 10) / 10;
+    const restLightStyle = src.restLightStyle === 'resting_off' || src.restLightStyle === 'resting_dim'
+      ? src.restLightStyle
+      : (fallback.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim');
+    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder, accelThreshold, restLightStyle };
   }
 
   function sanitizeTemplates(raw) {
@@ -153,7 +162,9 @@
       c.kStrict === DEFAULT_MMC_CONFIG.kStrict &&
       c.maxExceedPct === DEFAULT_MMC_CONFIG.maxExceedPct &&
       c.maxLogJerk === DEFAULT_MMC_CONFIG.maxLogJerk &&
-      c.phaseOrder === DEFAULT_MMC_CONFIG.phaseOrder
+      c.phaseOrder === DEFAULT_MMC_CONFIG.phaseOrder &&
+      c.accelThreshold === DEFAULT_MMC_CONFIG.accelThreshold &&
+      c.restLightStyle === DEFAULT_MMC_CONFIG.restLightStyle
     );
   }
 
@@ -1991,13 +2002,20 @@
 
   function hasMeaningfulLocalData() {
     const templates = readLocalTemplates();
+    const hasMmcTemplate = Boolean(
+      templates.mmc &&
+      (Array.isArray(templates.mmc.mu) ||
+        (templates.mmc.byExercise &&
+          typeof templates.mmc.byExercise === 'object' &&
+          Object.keys(templates.mmc.byExercise).length > 0))
+    );
     return (
       !state.isDemoData &&
       (state.entries.length > 0 ||
         Object.keys(state.dailyLogs).length > 0 ||
         state.pendingUploads.length > 0 ||
         readLocalTrainSets().length > 0 ||
-        Boolean(templates.barpath || templates.mmc) ||
+        Boolean(templates.barpath || hasMmcTemplate) ||
         !isDefaultMmcConfig(state.settings?.mmcConfig))
     );
   }

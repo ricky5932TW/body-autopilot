@@ -190,9 +190,9 @@
         </section>
       </section>
 
-      <!-- TAB 2: 重訓儀 (3 Dedicated Tools: 軌跡量測 / 慣性輔助 / 動作節拍) -->
+      <!-- TAB 2: 重訓儀 (2 Dedicated Tools: 軌跡量測 / 肌肉念動) -->
       <section id="panel-train" class="tab-panel" aria-label="重訓儀" hidden>
-        <!-- Shared Exercise Picker & 3-Tool Sub-Navigation -->
+        <!-- Shared Exercise Picker & 2-Tool Sub-Navigation -->
         <section class="card train-header-card" aria-label="訓練動作與功能切換">
           <div class="field-group">
             <label for="train-exercise" class="sr-only">訓練動作</label>
@@ -206,9 +206,6 @@
             </button>
             <button type="button" class="subtab-btn" data-train-sub="mmc" role="tab" aria-selected="false">
               2. 肌肉念動
-            </button>
-            <button type="button" class="subtab-btn" data-train-sub="tempo" role="tab" aria-selected="false">
-              3. 動作節拍
             </button>
           </div>
         </section>
@@ -434,74 +431,6 @@
             </div>
           </div>
         </aside>
-
-        <!-- SUB-PANEL 3: 動作節拍器與組間休息 -->
-        <section id="train-sub-tempo" class="card train-subpanel" aria-labelledby="metronome-heading" hidden>
-          <div class="card-head">
-            <div>
-              <h2 id="metronome-heading">動作節拍器（4-Phase Tempo）</h2>
-              <p class="card-desc">維持離心、停頓與向心節奏。</p>
-            </div>
-            <span class="pill pill-sage tabular-nums" id="train-tut-pill">TUT 0s</span>
-          </div>
-
-          <div class="tempo-grid-4">
-            <div class="field-group">
-              <label for="tempo-ecc">離心 (s)</label>
-              <input id="tempo-ecc" type="number" min="1" max="8" value="3">
-            </div>
-            <div class="field-group">
-              <label for="tempo-bot">底停 (s)</label>
-              <input id="tempo-bot" type="number" min="0" max="5" value="1">
-            </div>
-            <div class="field-group">
-              <label for="tempo-con">向心 (s)</label>
-              <input id="tempo-con" type="number" min="1" max="6" value="1">
-            </div>
-            <div class="field-group">
-              <label for="tempo-top">頂停 (s)</label>
-              <input id="tempo-top" type="number" min="0" max="5" value="0">
-            </div>
-          </div>
-
-          <div class="tempo-options-row">
-            <div class="field-group compact-reps">
-              <label for="tempo-target-reps">目標次數</label>
-              <input id="tempo-target-reps" type="number" min="1" max="30" value="10">
-            </div>
-            <div class="toggle-group">
-              <button type="button" class="toggle-chip" id="toggle-beep-sound" aria-pressed="true">節拍音效</button>
-              <button type="button" class="toggle-chip" id="toggle-voice-cue" aria-pressed="false">語音提示</button>
-            </div>
-          </div>
-
-          <div class="metronome-stage" id="metronome-stage" data-phase="idle">
-            <div class="stage-top">
-              <span class="phase-label" id="metro-phase-label">準備就緒</span>
-              <span class="rep-counter tabular-nums" id="metro-rep-counter">第 0 / 10 下</span>
-            </div>
-            <div class="phase-countdown tabular-nums" id="metro-countdown">3.0s</div>
-            <div class="progress-track stage-track" aria-hidden="true">
-              <div class="progress-fill" id="metro-progress-fill"></div>
-            </div>
-            <p class="phase-subcue" id="metro-subcue">按下開始後倒數 3 秒進入第一下</p>
-          </div>
-
-          <div class="drop-actions">
-            <button type="button" class="btn btn-primary" id="metro-start-btn">開始節拍</button>
-            <button type="button" class="btn btn-secondary" id="metro-pause-btn" disabled>暫停</button>
-            <button type="button" class="btn btn-secondary" id="metro-reset-btn">重設</button>
-          </div>
-
-          <div class="rest-bar">
-            <span class="rest-label tabular-nums" id="rest-timer-label">組間休息：尚未計時</span>
-            <div class="rest-btns">
-              <button type="button" class="example-chip rest-preset" data-sec="60">60s</button>
-              <button type="button" class="example-chip rest-preset" data-sec="90">90s</button>
-              <button type="button" class="example-chip rest-preset" data-sec="120">120s</button>
-            </div>
-          </div>
-        </section>
 
         <!-- Shared Session Sync & Log -->
         <section class="card" aria-labelledby="train-log-heading">

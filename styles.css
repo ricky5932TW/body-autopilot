@@ -1106,104 +1106,6 @@
     color: #0B5539;
   }
 
-  .tempo-grid-4 {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-    margin-bottom: 12px;
-  }
-
-  .tempo-options-row {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 12px;
-  }
-
-  .compact-reps {
-    width: 96px;
-    flex-shrink: 0;
-  }
-
-  .toggle-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    justify-content: flex-end;
-  }
-
-  .metronome-stage {
-    border: 1px solid var(--border);
-    border-inline-start: 4px solid var(--border-strong);
-    background: var(--surface-subtle);
-    border-radius: var(--radius-sm);
-    padding: 14px 16px;
-    margin-bottom: 12px;
-    transition: background-color 180ms ease, border-color 180ms ease;
-  }
-
-  .stage-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-  }
-
-  .phase-label {
-    font-size: 0.94rem;
-    font-weight: 700;
-  }
-
-  .rep-counter {
-    font-family: var(--font-display);
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--ink-secondary);
-  }
-
-  .phase-countdown {
-    font-family: var(--font-display);
-    font-size: 2.55rem;
-    font-weight: 700;
-    letter-spacing: -0.04em;
-    line-height: 1.08;
-    margin-bottom: 10px;
-    color: var(--ink-primary);
-  }
-
-  .stage-track {
-    margin-bottom: 8px;
-  }
-
-  .phase-subcue {
-    margin: 0;
-    font-size: 0.78rem;
-    color: var(--ink-secondary);
-  }
-
-  .rest-bar {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .rest-label {
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: var(--ink-secondary);
-  }
-
-  .rest-btns {
-    display: flex;
-    gap: 6px;
-  }
-
   .mode-pills,
   .range-switcher {
     display: inline-flex;
@@ -1584,7 +1486,7 @@
     text-align: center;
   }
 
-  /* 3-Module Sub-Tab Bar & Mind-Muscle Coach UI */
+  /* 2-Module Sub-Tab Bar & Mind-Muscle Coach UI */
   .train-header-card {
     display: flex;
     flex-direction: column;
@@ -1594,7 +1496,7 @@
 
   .subtab-bar {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
     padding: 4px;
     background: var(--surface-subtle);
@@ -2131,26 +2033,6 @@
     box-shadow: 0 1px 3px rgba(16, 21, 27, 0.1);
   }
 
-  /* Metronome Phase States */
-  .metronome-stage[data-phase="eccentric"] {
-    background: var(--sage-soft);
-    border-color: rgba(15, 122, 82, 0.25);
-    border-inline-start-color: var(--sage);
-  }
-
-  .metronome-stage[data-phase="bottom"],
-  .metronome-stage[data-phase="top"] {
-    background: var(--ochre-soft);
-    border-color: rgba(217, 119, 6, 0.28);
-    border-inline-start-color: var(--ochre);
-  }
-
-  .metronome-stage[data-phase="concentric"] {
-    background: var(--slate-blue-soft);
-    border-color: rgba(37, 99, 235, 0.25);
-    border-inline-start-color: var(--slate-blue);
-  }
-
   /* MMC 2-Button Control States, Banner, Breakdown & Sync States */
   .mmc-btn-template[data-tpl-state="empty"] {
     background: var(--ochre-soft);
@@ -2276,7 +2158,6 @@
     .bottom-tab,
     .subtab-btn,
     .range-btn,
-    .metronome-stage,
     .mmc-live-banner,
     input[type="range"]::-webkit-slider-thumb {
       transition: none;

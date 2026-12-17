@@ -1,0 +1,217 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..');
+const require = createRequire(import.meta.url);
+const app = require('../app.js');
+const trainer = require('../trainer.js');
+
+test('MMC-01: Trainer tab exposes exactly 2 sub-tabs (path then mmc) with zero metronome or audio/speech identifiers', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(repoRoot, 'styles.css'), 'utf8');
+  const js = fs.readFileSync(path.join(repoRoot, 'trainer.js'), 'utf8');
+
+  const subTabs = [...html.matchAll(/data-train-sub="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(subTabs, ['path', 'mmc']);
+
+  assert.doesNotMatch(html, /train-sub-tempo|toggle-beep-sound|toggle-voice-cue|metronome-stage|tempo-target-reps/);
+  assert.doesNotMatch(js, /playTone|speakZh|ensureAudioCtx|AudioContext|speechSynthesis|\bmetro\./);
+  assert.match(css, /\.subtab-bar\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.doesNotMatch(css, /\.tempo-grid-4|\.tempo-options-row|\.metronome-stage|\.rest-bar/);
+});
+
+test('MMC-03: app.js DEFAULT_MMC_CONFIG and sanitizeMmcConfig validate accelThreshold and restLightStyle', () => {
+  assert.equal(app.DEFAULT_MMC_CONFIG.accelThreshold, 3.5);
+  assert.equal(app.DEFAULT_MMC_CONFIG.restLightStyle, 'resting_dim');
+
+  const defaults = app.sanitizeMmcConfig({});
+  assert.equal(defaults.accelThreshold, 3.5);
+  assert.equal(defaults.restLightStyle, 'resting_dim');
+
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 0.5 }).accelThreshold, 1.5);
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 12.0 }).accelThreshold, 8.0);
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 3.55 }).accelThreshold, 3.6);
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 3.44 }).accelThreshold, 3.4);
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 4.25 }).accelThreshold, 4.3);
+
+  const invalid = app.sanitizeMmcConfig({
+    accelThreshold: 'not-a-number',
+    restLightStyle: 'rainbow_flash',
+  });
+  assert.equal(invalid.accelThreshold, 3.5);
+  assert.equal(invalid.restLightStyle, 'resting_dim');
+
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: null }).accelThreshold, 3.5);
+  assert.equal(app.sanitizeMmcConfig({ accelThreshold: true }).accelThreshold, 3.5);
+  assert.equal(app.sanitizeMmcConfig({ restLightStyle: 'resting_off' }).restLightStyle, 'resting_off');
+
+  const fallback = { ...app.DEFAULT_MMC_CONFIG, accelThreshold: 4.2, restLightStyle: 'resting_off' };
+  const preserved = app.sanitizeMmcConfig({}, fallback);
+  assert.equal(preserved.accelThreshold, 4.2);
+  assert.equal(preserved.restLightStyle, 'resting_off');
+});
+
+test('MMC-03: evaluateWarningLight enforces exact threshold boundaries with zero latch/hold', () => {
+  const threshold = 3.5;
+
+  assert.equal(trainer.evaluateWarningLight(threshold, threshold), 'warning');
+  assert.equal(trainer.evaluateWarningLight(threshold - 0.01, threshold), 'working');
+  assert.equal(trainer.evaluateWarningLight(-threshold, threshold), 'warning');
+  assert.equal(trainer.evaluateWarningLight(-(threshold - 0.01), threshold), 'working');
+
+  // Zero hold/latch: immediately drops back to working on the next below-threshold sample
+  assert.equal(trainer.evaluateWarningLight(5.2, threshold), 'warning');
+  assert.equal(trainer.evaluateWarningLight(3.49, threshold), 'working');
+
+  // Non-finite inputs safely return working
+  assert.equal(trainer.evaluateWarningLight(NaN, threshold), 'working');
+  assert.equal(trainer.evaluateWarningLight(Infinity, threshold), 'working');
+  assert.equal(trainer.evaluateWarningLight(-Infinity, threshold), 'working');
+  assert.equal(trainer.evaluateWarningLight(4.0, NaN), 'working');
+  assert.equal(trainer.evaluateWarningLight(4.0, Infinity), 'working');
+});
+
+test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deterministic 10-sample stream', () => {
+  const state = trainer.createInertialState();
+  const samples = [
+    [0.1, 0.2, 0.05, 0.02],
+    [0.3, 1.1, 0.4, 0.04],
+    [0.6, 2.4, 0.8, 0.06],
+    [0.9, 3.6, 1.2, 0.08],
+    [0.7, 2.9, 0.9, 0.10],
+    [0.2, 1.0, 0.3, 0.12],
+    [-0.3, -1.2, -0.4, 0.14],
+    [-0.8, -3.5, -1.1, 0.16],
+    [-0.5, -2.1, -0.6, 0.18],
+    [-0.1, -0.4, -0.1, 0.20],
+  ];
+  const expected = [
+    { aDom: 0.09359698258904876, jerk: 1.5599497098174795, range: 1.237549409101498 },
+    { aDom: 0.5645784110799434, jerk: 8.8896569480599, range: 1.2317051629998323 },
+    { aDom: 1.4266416125290267, jerk: 20.294157989524656, range: 1.3420245335321226 },
+    { aDom: 2.4546622683119086, jerk: 30.66311625606447, range: 1.6872851939036755 },
+    { aDom: 2.6762527997851313, jerk: 24.13525302859669, range: 2.0188913550692233 },
+    { aDom: 1.8972887210543905, jerk: 3.107434040218781, range: 2.183816804009719 },
+    { aDom: 0.43912626482638917, jerk: -22.23108491032083, range: 2.3157571631621154 },
+    { aDom: -1.4313381038354551, jerk: -45.9951294179113, range: 2.4213094504840327 },
+    { aDom: -1.762388311524549, jerk: -36.18092307342577, range: 2.5057512803415665 },
+    { aDom: -1.1284403517995731, jerk: -13.554816053534244, range: 2.5733047442275936 },
+  ];
+
+  samples.forEach(([ax, ay, az, ts], idx) => {
+    const actual = trainer.stepInertialSample(state, ax, ay, az, true, ts);
+    assert.equal(actual.aDom, expected[idx].aDom);
+    assert.equal(actual.jerk, expected[idx].jerk);
+    assert.equal(actual.range, expected[idx].range);
+  });
+});
+
+test('MMC-06: normalizeExerciseKey trims, lowercases ASCII, and falls back to 未命名動作', () => {
+  assert.equal(trainer.normalizeExerciseKey('  Bench Press  '), 'bench press');
+  assert.equal(trainer.normalizeExerciseKey('啞鈴臥推 Dumbbell Press'), '啞鈴臥推 dumbbell press');
+  assert.equal(trainer.normalizeExerciseKey(''), '未命名動作');
+  assert.equal(trainer.normalizeExerciseKey('   \t\n  '), '未命名動作');
+  assert.equal(trainer.normalizeExerciseKey(null), '未命名動作');
+  assert.equal(trainer.normalizeExerciseKey(undefined), '未命名動作');
+});
+
+test('MMC-06: migrateLegacyMmcTemplate promotes legacy objects, preserves byExercise, and handles invalid inputs', () => {
+  const legacy = { mu: [[0, 1, 0]], sigma: [[0.2, 0.2, 0.2]], repCount: 4, periodSec: 2.1 };
+  const promoted = trainer.migrateLegacyMmcTemplate(legacy);
+  assert.deepEqual(Object.keys(promoted.byExercise), ['未命名動作']);
+  assert.strictEqual(promoted.byExercise['未命名動作'], legacy);
+
+  const existing = { byExercise: { '啞鈴臥推': legacy, 'bench press': { mu: [[1, 2]] } } };
+  const passed = trainer.migrateLegacyMmcTemplate(existing);
+  assert.strictEqual(passed.byExercise['啞鈴臥推'], legacy);
+  assert.deepEqual(passed.byExercise['bench press'], { mu: [[1, 2]] });
+
+  // Prototype-key tampering guard (T-01.1-01)
+  const untrusted = JSON.parse('{"byExercise":{"__proto__":{"polluted":true},"constructor":{"bad":1},"squat":{"mu":[[1]]}}}');
+  const safe = trainer.migrateLegacyMmcTemplate(untrusted);
+  assert.equal(Object.prototype.hasOwnProperty.call(safe.byExercise, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(safe.byExercise, 'constructor'), false);
+  assert.deepEqual(safe.byExercise.squat, { mu: [[1]] });
+
+  assert.deepEqual(trainer.migrateLegacyMmcTemplate(null), { byExercise: {} });
+  assert.deepEqual(trainer.migrateLegacyMmcTemplate(undefined), { byExercise: {} });
+  assert.deepEqual(trainer.migrateLegacyMmcTemplate([]), { byExercise: {} });
+  assert.deepEqual(trainer.migrateLegacyMmcTemplate({ invalid: true }), { byExercise: {} });
+});
+
+test('MMC-06: app.sanitizeTemplates preserves both legacy and per-exercise byExercise payloads for cloud sync', () => {
+  const legacy = { mu: [[0, 1, 0]], repCount: 3 };
+  const perExercise = { byExercise: { 'bench press': legacy, '深蹲': { mu: [[1, 0, 1]], repCount: 5 } } };
+
+  const sanitizedLegacy = app.sanitizeTemplates({ barpath: { repCount: 2 }, mmc: legacy });
+  assert.deepEqual(sanitizedLegacy.mmc, legacy);
+  assert.deepEqual(sanitizedLegacy.barpath, { repCount: 2 });
+
+  const sanitizedMap = app.sanitizeTemplates({ barpath: null, mmc: perExercise });
+  assert.deepEqual(sanitizedMap.mmc, perExercise);
+  assert.equal(sanitizedMap.barpath, null);
+
+  assert.deepEqual(app.sanitizeTemplates(null), { barpath: null, mmc: null });
+  assert.deepEqual(app.sanitizeTemplates({ barpath: [], mmc: [] }), { barpath: null, mmc: null });
+});
+
+test('MMC-06: per-exercise template storage isolates saves/clears, switches cleanly, and migrates legacy localStorage', () => {
+  const store = new Map();
+  let currentExercise = '';
+
+  const prevLocalStorage = globalThis.localStorage;
+  const prevDocument = globalThis.document;
+
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  globalThis.document = {
+    getElementById: (id) => (id === 'train-exercise' ? { value: currentExercise } : null),
+  };
+
+  try {
+    // Lossless legacy migration on read
+    const legacyTpl = { mu: [[0.1, 0.5, 0.1]], repCount: 3, periodSec: 2.0 };
+    store.set('body_autopilot_templates_v1', JSON.stringify({ barpath: null, mmc: legacyTpl }));
+    currentExercise = '   ';
+    assert.deepEqual(trainer.getCurrentExerciseMmcTemplate(), legacyTpl);
+    assert.equal(trainer.getMmcTemplateForExercise('Squat'), null);
+
+    // Save for Chinese/English mixed exercise name
+    const benchTpl = { mu: [[0.2, 0.8, 0.2]], repCount: 4, periodSec: 1.9 };
+    currentExercise = '  啞鈴臥推 Dumbbell Press  ';
+    trainer.saveCurrentExerciseMmcTemplate(benchTpl);
+    assert.deepEqual(trainer.getCurrentExerciseMmcTemplate(), benchTpl);
+
+    // Case-insensitive ASCII + trim lookup matches
+    currentExercise = '啞鈴臥推 dumbbell press';
+    assert.deepEqual(trainer.getCurrentExerciseMmcTemplate(), benchTpl);
+
+    // Switching to an unrecorded exercise returns null
+    currentExercise = 'Cable Fly';
+    assert.equal(trainer.getCurrentExerciseMmcTemplate(), null);
+
+    // Save a second exercise without overwriting the first
+    const squatTpl = { mu: [[0.4, 1.2, 0.4]], repCount: 5, periodSec: 2.4 };
+    currentExercise = 'Squat';
+    trainer.saveCurrentExerciseMmcTemplate(squatTpl);
+    assert.deepEqual(trainer.getCurrentExerciseMmcTemplate(), squatTpl);
+    assert.deepEqual(trainer.getMmcTemplateForExercise('啞鈴臥推 DUMBBELL PRESS'), benchTpl);
+
+    // Clearing one exercise preserves other exercises and legacy entry
+    trainer.clearCurrentExerciseMmcTemplate();
+    assert.equal(trainer.getCurrentExerciseMmcTemplate(), null);
+    assert.deepEqual(trainer.getMmcTemplateForExercise('啞鈴臥推 dumbbell press'), benchTpl);
+    assert.deepEqual(trainer.getMmcTemplateForExercise(''), legacyTpl);
+  } finally {
+    globalThis.localStorage = prevLocalStorage;
+    globalThis.document = prevDocument;
+  }
+});

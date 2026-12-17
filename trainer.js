@@ -6,14 +6,7 @@
   const MEDIA_DB_NAME = 'body_autopilot_media_v1';
   const MEDIA_STORE_NAME = 'gifs';
 
-  const GENERIC_PHASE_CUES = {
-    eccentric: '離心控制下放，維持張力',
-    bottom: '底部穩定停頓，不要借力彈起',
-    concentric: '吐氣穩定發力推起',
-    top: '頂峰維持控制與張力',
-  };
-
-  // ---------- Storage, IndexedDB & Audio Helpers ----------
+  // ---------- Storage & IndexedDB Helpers ----------
   function loadTrainSets() {
     try {
       const raw = localStorage.getItem(TRAIN_STORAGE_KEY);
@@ -35,16 +28,74 @@
     }
   }
 
+  function normalizeExerciseKey(name) {
+    return (typeof name === 'string' ? name.trim().toLowerCase() : '') || '未命名動作';
+  }
+
+  function migrateLegacyMmcTemplate(rawMmc) {
+    if (!rawMmc || typeof rawMmc !== 'object' || Array.isArray(rawMmc)) {
+      return { byExercise: {} };
+    }
+    if (rawMmc.byExercise && typeof rawMmc.byExercise === 'object' && !Array.isArray(rawMmc.byExercise)) {
+      const next = {};
+      for (const [k, v] of Object.entries(rawMmc.byExercise)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        next[k] = v;
+      }
+      return { byExercise: next };
+    }
+    if (Array.isArray(rawMmc.mu)) {
+      return { byExercise: { 未命名動作: rawMmc } };
+    }
+    return { byExercise: {} };
+  }
+
+  function evaluateWarningLight(aDom, threshold) {
+    return Number.isFinite(aDom) && Number.isFinite(threshold) && Math.abs(aDom) >= threshold
+      ? 'warning'
+      : 'working';
+  }
+
   function loadTemplates() {
     try {
       const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : null;
       return {
         barpath: parsed?.barpath || null,
-        mmc: parsed?.mmc || null,
+        mmc: migrateLegacyMmcTemplate(parsed?.mmc),
       };
     } catch {
-      return { barpath: null, mmc: null };
+      return { barpath: null, mmc: { byExercise: {} } };
+    }
+  }
+
+  function getMmcTemplateForExercise(name) {
+    const key = normalizeExerciseKey(name);
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return null;
+    const map = loadTemplates().mmc?.byExercise;
+    if (!map || !Object.prototype.hasOwnProperty.call(map, key)) return null;
+    return map[key] || null;
+  }
+
+  function getCurrentExerciseMmcTemplate() {
+    return getMmcTemplateForExercise(getExerciseName());
+  }
+
+  function saveCurrentExerciseMmcTemplate(tpl) {
+    const key = normalizeExerciseKey(getExerciseName());
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+    const templates = loadTemplates();
+    templates.mmc.byExercise[key] = tpl;
+    saveTemplates(templates);
+  }
+
+  function clearCurrentExerciseMmcTemplate() {
+    const key = normalizeExerciseKey(getExerciseName());
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return;
+    const templates = loadTemplates();
+    if (Object.prototype.hasOwnProperty.call(templates.mmc.byExercise, key)) {
+      delete templates.mmc.byExercise[key];
+      saveTemplates(templates);
     }
   }
 
@@ -107,48 +158,6 @@
     });
   }
 
-  let audioCtx = null;
-  function ensureAudioCtx() {
-    if (typeof window === 'undefined') return null;
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    return audioCtx;
-  }
-
-  function playTone(freq, durationSec, type = 'sine', volume = 0.14) {
-    try {
-      const ctx = ensureAudioCtx();
-      if (!ctx) return;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(volume, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + durationSec);
-    } catch {
-      // Ignore audio errors in restricted contexts
-    }
-  }
-
-  function speakZh(text) {
-    try {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = 'zh-TW';
-      utter.rate = 1.12;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore speech errors
-    }
-  }
-
   function toast(msg) {
     if (typeof window !== 'undefined' && window.BodyAutopilotBridge?.showToast) {
       window.BodyAutopilotBridge.showToast(msg);
@@ -183,7 +192,8 @@
 
   // ---------- Sub-Tab Navigation ----------
   function switchTrainSubTab(subName) {
-    if (subName !== 'mmc') {
+    const target = subName === 'mmc' ? 'mmc' : 'path';
+    if (target !== 'mmc') {
       stopMotionTracking();
       closeMmcSettingsDrawer();
       if (mmcLive.demoPhase === 'demo_recording') {
@@ -194,18 +204,17 @@
     const panels = {
       path: document.getElementById('train-sub-path'),
       mmc: document.getElementById('train-sub-mmc'),
-      tempo: document.getElementById('train-sub-tempo'),
     };
     Object.entries(panels).forEach(([key, panel]) => {
       if (!panel) return;
-      panel.hidden = key !== subName;
+      panel.hidden = key !== target;
     });
     document.querySelectorAll('[data-train-sub]').forEach((btn) => {
-      const active = btn.dataset.trainSub === subName;
+      const active = btn.dataset.trainSub === target;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     });
-    if (subName === 'mmc') {
+    if (target === 'mmc') {
       updateMmcExerciseLabel();
       updateTemplateStatusUi();
       drawMmcCanvas();
@@ -217,6 +226,8 @@
   const DEFAULT_MMC_CONFIG = {
     kStrict: 2.5,
     phaseOrder: 'con_first',
+    accelThreshold: 3.5,
+    restLightStyle: 'resting_dim',
   };
 
   function createScopeState() {
@@ -400,9 +411,17 @@
   function sanitizeMmcConfigLocal(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const k = Number(src.kStrict);
+    const hasAccel = src.accelThreshold !== null && src.accelThreshold !== undefined && src.accelThreshold !== '' && typeof src.accelThreshold !== 'boolean';
+    const rawAccel = hasAccel ? Number(src.accelThreshold) : NaN;
+    const accelThreshold = Number.isFinite(rawAccel)
+      ? Math.round(clamp(rawAccel, 1.5, 8.0) * 10) / 10
+      : DEFAULT_MMC_CONFIG.accelThreshold;
+    const restLightStyle = src.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim';
     return {
       kStrict: Number.isFinite(k) ? Number(clamp(k, 1.5, 4.0).toFixed(1)) : DEFAULT_MMC_CONFIG.kStrict,
       phaseOrder: src.phaseOrder === 'ecc_first' ? 'ecc_first' : 'con_first',
+      accelThreshold,
+      restLightStyle,
     };
   }
 
@@ -449,7 +468,7 @@
     const postActions = document.getElementById('mmc-post-actions');
     const breakdownBtn = document.getElementById('mmc-breakdown-toggle-btn');
 
-    const tpl = loadTemplates().mmc;
+    const tpl = getCurrentExerciseMmcTemplate();
     const isRecordingTpl = isMmcDemoMode();
     const isTrainingActive = mmcLive.motionListening && !isRecordingTpl;
     const repCount = mmcLive.setSummary?.repCount || 0;
@@ -507,7 +526,7 @@
     }
 
     const mmcClear = document.getElementById('mmc-demo-clear-btn');
-    if (mmcClear) mmcClear.hidden = !templates.mmc;
+    if (mmcClear) mmcClear.hidden = !getCurrentExerciseMmcTemplate();
     updateMmcThumbBar();
   }
 
@@ -545,7 +564,7 @@
     const drawer = document.getElementById('mmc-breakdown-drawer');
     if (!tbody) return;
     const summary = mmcLive.setSummary;
-    const tpl = loadTemplates().mmc;
+    const tpl = getCurrentExerciseMmcTemplate();
     tbody.innerHTML = '';
 
     if (!summary || !summary.reps || summary.reps.length === 0) {
@@ -605,7 +624,7 @@
 
   function drawTemplateShapeCanvas(canvas, ctx) {
     const { width, height } = canvas;
-    const tpl = loadTemplates().mmc;
+    const tpl = getCurrentExerciseMmcTemplate();
     const padL = 30;
     const padR = 12;
     const padT = 32;
@@ -819,7 +838,7 @@
   function updateMmcScopeTrigger(currSample) {
     const sc = mmcLive.scope;
     const s = mmcLive.dsp;
-    const tpl = loadTemplates().mmc;
+    const tpl = getCurrentExerciseMmcTemplate();
     const thresh = Math.max(0.35, 3.5 * s.sigmaNoise);
     const windowSec = tpl?.periodSec ? clamp(tpl.periodSec * 1.15, 1.5, 5.0) : 2.5;
     sc.triggerLevel = thresh;
@@ -1071,7 +1090,7 @@
 
   function analyzeSegmentedRepsAndRender(isFinal = false) {
     if (!window.SignalTemplate) return;
-    const tpl = loadTemplates().mmc;
+    const tpl = getCurrentExerciseMmcTemplate();
     const cfg = mmcLive.config;
     const reps = mmcLive.segmentedReps;
 
@@ -1121,7 +1140,7 @@
   function evaluateMmcLive(includeTrailing = false) {
     if (!window.SignalTemplate || mmcLive.rawSamples.length < 35) return;
     const demoActive = isMmcDemoMode();
-    const tpl = !demoActive ? loadTemplates().mmc : null;
+    const tpl = !demoActive ? getCurrentExerciseMmcTemplate() : null;
     const seg = window.SignalTemplate.trimAndSegmentMmc(mmcLive.rawSamples, mmcLive.dsp.sigmaNoise, {
       periodHintSec: tpl?.periodSec,
     });
@@ -1320,7 +1339,7 @@
     const seg = window.SignalTemplate.trimAndSegmentMmc(mmcLive.rawSamples, mmcLive.dsp.sigmaNoise);
     if (seg.reps.length === 0) {
       mmcLive.demoPhase = 'idle';
-      setMmcCanvasView(loadTemplates().mmc ? 'template' : 'wave');
+      setMmcCanvasView(getCurrentExerciseMmcTemplate() ? 'template' : 'wave');
       updateTemplateStatusUi();
       updateMmcHud('idle', '偵測不足', '未偵測到完整反覆次數，請再點擊「錄製模板」重試', 0);
       toast('未偵測到完整反覆次數，請再點擊「錄製模板」重試。');
@@ -1333,9 +1352,7 @@
       periodSec: seg.periodSec,
       pcaAxis: seg.pcaAxis,
     });
-    const templates = loadTemplates();
-    templates.mmc = tpl;
-    saveTemplates(templates);
+    saveCurrentExerciseMmcTemplate(tpl);
     resetMmcSession();
     setMmcCanvasView('template');
     updateTemplateStatusUi();
@@ -1352,190 +1369,6 @@
     hydrateMmcConfigFromBridge();
     updateTemplateStatusUi();
     drawMmcCanvas();
-  }
-
-  // ---------- Module 3: 4-Phase Tempo Metronome ----------
-  const metro = {
-    running: false,
-    paused: false,
-    timerId: null,
-    lastTickMs: 0,
-    phaseIdx: 0,
-    phases: [],
-    phaseElapsed: 0,
-    lastWholeSecAnnounced: -1,
-    currentRep: 0,
-    targetReps: 10,
-    totalTutSec: 0,
-    inPrep: false,
-    prepRemaining: 3,
-    soundEnabled: true,
-    voiceEnabled: false,
-  };
-
-  function readTempoConfig() {
-    const ecc = Math.max(1, Number(document.getElementById('tempo-ecc').value) || 3);
-    const bot = Math.max(0, Number(document.getElementById('tempo-bot').value) || 0);
-    const con = Math.max(1, Number(document.getElementById('tempo-con').value) || 1);
-    const top = Math.max(0, Number(document.getElementById('tempo-top').value) || 0);
-    const reps = Math.max(1, Number(document.getElementById('tempo-target-reps').value) || 10);
-
-    const list = [
-      { key: 'eccentric', label: '離心下放', voice: '下放', dur: ecc, cue: GENERIC_PHASE_CUES.eccentric, freq: 392 },
-    ];
-    if (bot > 0) list.push({ key: 'bottom', label: '底部停頓', voice: '停住', dur: bot, cue: GENERIC_PHASE_CUES.bottom, freq: 330 });
-    list.push({ key: 'concentric', label: '向心發力', voice: '推起', dur: con, cue: GENERIC_PHASE_CUES.concentric, freq: 587 });
-    if (top > 0) list.push({ key: 'top', label: '頂峰收縮', voice: '穩住', dur: top, cue: GENERIC_PHASE_CUES.top, freq: 659 });
-
-    return { list, reps };
-  }
-
-  function renderMetronomeUI(phaseKey, label, remainingSec, totalDur, subcue) {
-    const stage = document.getElementById('metronome-stage');
-    stage.dataset.phase = phaseKey;
-    document.getElementById('metro-phase-label').textContent = label;
-    document.getElementById('metro-countdown').textContent = `${Math.max(0, remainingSec).toFixed(1)}s`;
-    document.getElementById('metro-rep-counter').textContent = `第 ${metro.currentRep} / ${metro.targetReps} 下`;
-    document.getElementById('metro-subcue').textContent = subcue;
-    document.getElementById('train-tut-pill').textContent = `TUT ${Math.round(metro.totalTutSec)}s`;
-
-    const pct = totalDur > 0 ? Math.min(100, Math.max(0, ((totalDur - remainingSec) / totalDur) * 100)) : 0;
-    document.getElementById('metro-progress-fill').style.width = `${pct.toFixed(1)}%`;
-  }
-
-  function enterPhase(idx) {
-    metro.phaseIdx = idx;
-    metro.phaseElapsed = 0;
-    metro.lastWholeSecAnnounced = -1;
-    const p = metro.phases[idx];
-    if (metro.soundEnabled) playTone(p.freq, 0.14, 'triangle', 0.16);
-    if (metro.voiceEnabled) speakZh(p.voice);
-    renderMetronomeUI(p.key, p.label, p.dur, p.dur, p.cue);
-  }
-
-  function stopMetronome(resetState = false) {
-    if (metro.timerId) {
-      clearInterval(metro.timerId);
-      metro.timerId = null;
-    }
-    metro.running = false;
-
-    const startBtn = document.getElementById('metro-start-btn');
-    const pauseBtn = document.getElementById('metro-pause-btn');
-
-    if (resetState) {
-      metro.paused = false;
-      metro.currentRep = 0;
-      metro.totalTutSec = 0;
-      const cfg = readTempoConfig();
-      metro.targetReps = cfg.reps;
-      startBtn.textContent = '開始節拍';
-      pauseBtn.disabled = true;
-      renderMetronomeUI('idle', '準備就緒', cfg.list[0].dur, cfg.list[0].dur, '按下開始後倒數 3 秒進入第一下');
-    } else {
-      metro.paused = true;
-      startBtn.textContent = '繼續節拍';
-      pauseBtn.disabled = true;
-    }
-  }
-
-  function startMetronome() {
-    if (metro.running) return;
-    if (!metro.paused) {
-      const cfg = readTempoConfig();
-      metro.phases = cfg.list;
-      metro.targetReps = cfg.reps;
-      metro.currentRep = 1;
-      metro.totalTutSec = 0;
-      metro.inPrep = true;
-      metro.prepRemaining = 3;
-      metro.lastWholeSecAnnounced = 3;
-      if (metro.soundEnabled) playTone(440, 0.1, 'sine', 0.12);
-      renderMetronomeUI('idle', '預備就位', 3, 3, '準備進入第一下');
-    }
-    metro.running = true;
-    metro.paused = false;
-    metro.lastTickMs = performance.now();
-
-    document.getElementById('metro-start-btn').textContent = '進行中';
-    document.getElementById('metro-pause-btn').disabled = false;
-
-    metro.timerId = setInterval(() => {
-      const now = performance.now();
-      const dt = (now - metro.lastTickMs) / 1000;
-      metro.lastTickMs = now;
-
-      if (metro.inPrep) {
-        metro.prepRemaining -= dt;
-        const ceilSec = Math.ceil(metro.prepRemaining);
-        if (ceilSec > 0 && ceilSec !== metro.lastWholeSecAnnounced) {
-          metro.lastWholeSecAnnounced = ceilSec;
-          if (metro.soundEnabled) playTone(440, 0.08, 'sine', 0.1);
-        }
-        if (metro.prepRemaining <= 0) {
-          metro.inPrep = false;
-          enterPhase(0);
-        } else {
-          renderMetronomeUI('idle', '預備就位', metro.prepRemaining, 3, '準備進入第一下');
-        }
-        return;
-      }
-
-      const p = metro.phases[metro.phaseIdx];
-      metro.phaseElapsed += dt;
-      metro.totalTutSec += dt;
-
-      const remaining = p.dur - metro.phaseElapsed;
-      const wholeElapsed = Math.floor(metro.phaseElapsed);
-      if (wholeElapsed > 0 && wholeElapsed !== metro.lastWholeSecAnnounced && remaining > 0.15) {
-        metro.lastWholeSecAnnounced = wholeElapsed;
-        if (metro.soundEnabled) playTone(p.freq * 0.85, 0.06, 'sine', 0.08);
-      }
-
-      if (remaining <= 0) {
-        const nextIdx = metro.phaseIdx + 1;
-        if (nextIdx < metro.phases.length) {
-          enterPhase(nextIdx);
-        } else if (metro.currentRep < metro.targetReps) {
-          metro.currentRep += 1;
-          enterPhase(0);
-        } else {
-          if (metro.soundEnabled) playTone(880, 0.3, 'triangle', 0.18);
-          if (metro.voiceEnabled) speakZh('完成一組');
-          stopMetronome(false);
-          metro.paused = false;
-          document.getElementById('metro-start-btn').textContent = '再來一組';
-          renderMetronomeUI('idle', '本組完成', 0, 1, `累積張力時間 ${Math.round(metro.totalTutSec)} 秒`);
-          toast(`完成 ${metro.targetReps} 下，累積 TUT ${Math.round(metro.totalTutSec)} 秒。`);
-          return;
-        }
-      } else {
-        renderMetronomeUI(p.key, p.label, remaining, p.dur, p.cue);
-      }
-    }, 80);
-  }
-
-  let restTimerId = null;
-  let restRemaining = 0;
-
-  function startRestTimer(seconds) {
-    if (restTimerId) clearInterval(restTimerId);
-    restRemaining = seconds;
-    const lbl = document.getElementById('rest-timer-label');
-    lbl.textContent = `組間休息倒數：${restRemaining}s`;
-
-    restTimerId = setInterval(() => {
-      restRemaining -= 1;
-      if (restRemaining <= 0) {
-        clearInterval(restTimerId);
-        restTimerId = null;
-        lbl.textContent = '休息結束';
-        playTone(784, 0.25, 'triangle', 0.16);
-        toast('組間休息時間結束。');
-      } else {
-        lbl.textContent = `組間休息倒數：${restRemaining}s`;
-      }
-    }, 1000);
   }
 
   // ---------- Module 1: Free-Weight Bar Path Tracker + Decayed Mean Centerline + Accel Color + GIF Archive ----------
@@ -2233,7 +2066,13 @@
       btn.addEventListener('click', () => switchTrainSubTab(btn.dataset.trainSub));
     });
 
-    document.getElementById('train-exercise')?.addEventListener('input', updateMmcExerciseLabel);
+    const onExerciseChange = () => {
+      updateMmcExerciseLabel();
+      updateTemplateStatusUi();
+      drawMmcCanvas();
+    };
+    document.getElementById('train-exercise')?.addEventListener('input', onExerciseChange);
+    document.getElementById('train-exercise')?.addEventListener('change', onExerciseChange);
 
     // MMC Canvas View Toggle (Template / Realtime Wave / Oscilloscope Trigger)
     document.getElementById('mmc-view-template-btn')?.addEventListener('click', () => setMmcCanvasView('template'));
@@ -2313,9 +2152,7 @@
     document.getElementById('mmc-motion-sim-fast-btn')?.addEventListener('click', () => startMotionSimulation('eccentric_fast'));
 
     document.getElementById('mmc-demo-clear-btn')?.addEventListener('click', () => {
-      const templates = loadTemplates();
-      templates.mmc = null;
-      saveTemplates(templates);
+      clearCurrentExerciseMmcTemplate();
       resetMmcSession();
       updateTemplateStatusUi();
       updateMmcHud('idle', '模板已清除', '已移除肌肉念動模板', 0);
@@ -2355,26 +2192,6 @@
       saveTrainSets(sets);
       renderTrainSets();
       toast(`已儲存「${exerciseName}」MMC 組紀錄。`);
-    });
-
-    // Metronome
-    document.getElementById('toggle-beep-sound').addEventListener('click', (e) => {
-      metro.soundEnabled = !metro.soundEnabled;
-      e.currentTarget.setAttribute('aria-pressed', String(metro.soundEnabled));
-    });
-
-    document.getElementById('toggle-voice-cue').addEventListener('click', (e) => {
-      metro.voiceEnabled = !metro.voiceEnabled;
-      e.currentTarget.setAttribute('aria-pressed', String(metro.voiceEnabled));
-      if (metro.voiceEnabled) speakZh('語音提示已開啟');
-    });
-
-    document.getElementById('metro-start-btn').addEventListener('click', startMetronome);
-    document.getElementById('metro-pause-btn').addEventListener('click', () => stopMetronome(false));
-    document.getElementById('metro-reset-btn').addEventListener('click', () => stopMetronome(true));
-
-    document.querySelectorAll('.rest-preset').forEach((btn) => {
-      btn.addEventListener('click', () => startRestTimer(Number(btn.dataset.sec) || 90));
     });
 
     // Trajectory Camera controls
@@ -2496,8 +2313,8 @@
         type: 'path',
         createdAt: new Date().toISOString(),
         exercise: exerciseName,
-        reps: metro.currentRep || Number(document.getElementById('tempo-target-reps').value) || 0,
-        tutSec: Math.round(metro.totalTutSec),
+        reps: 0,
+        tutSec: Math.round(stats.durationSec || 0),
         durationSec: stats.durationSec,
         stabilityScore: stats.stability,
         maxDriftPx: stats.maxDriftPx,
@@ -2570,6 +2387,13 @@
       stepInertialSample,
       generateSimulatedAccelSample,
       accelToColor,
+      normalizeExerciseKey,
+      migrateLegacyMmcTemplate,
+      evaluateWarningLight,
+      getMmcTemplateForExercise,
+      getCurrentExerciseMmcTemplate,
+      saveCurrentExerciseMmcTemplate,
+      clearCurrentExerciseMmcTemplate,
     };
   }
 })();
