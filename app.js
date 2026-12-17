@@ -14,6 +14,7 @@
     maxLogJerk: 0.45,
     phaseOrder: 'con_first',
     velocityThreshold: 0.7,
+    velocitySensitivity: 1,
     restLightStyle: 'resting_dim',
   });
 
@@ -142,10 +143,16 @@
       ? clamp(Number(fallback.velocityThreshold), 0.1, 1.5)
       : DEFAULT_MMC_CONFIG.velocityThreshold;
     const velocityThreshold = Math.round(numOr(src.velocityThreshold, 0.1, 1.5, fbVel) * 20) / 20;
+    const rawSens = Number(src.velocitySensitivity);
+    const velocitySensitivity = Number.isFinite(rawSens)
+      ? Math.round(clamp(rawSens, 1, 5))
+      : (Number.isFinite(Number(fallback.velocitySensitivity))
+        ? Math.round(clamp(Number(fallback.velocitySensitivity), 1, 5))
+        : DEFAULT_MMC_CONFIG.velocitySensitivity);
     const restLightStyle = src.restLightStyle === 'resting_off' || src.restLightStyle === 'resting_dim'
       ? src.restLightStyle
       : (fallback.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim');
-    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder, velocityThreshold, restLightStyle };
+    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder, velocityThreshold, velocitySensitivity, restLightStyle };
   }
 
   function sanitizeTemplates(raw) {
@@ -166,6 +173,7 @@
       c.maxLogJerk === DEFAULT_MMC_CONFIG.maxLogJerk &&
       c.phaseOrder === DEFAULT_MMC_CONFIG.phaseOrder &&
       c.velocityThreshold === DEFAULT_MMC_CONFIG.velocityThreshold &&
+      c.velocitySensitivity === DEFAULT_MMC_CONFIG.velocitySensitivity &&
       c.restLightStyle === DEFAULT_MMC_CONFIG.restLightStyle
     );
   }

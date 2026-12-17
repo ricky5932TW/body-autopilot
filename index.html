@@ -410,6 +410,22 @@
             </div>
 
             <div class="mmc-drawer-group">
+              <div class="mmc-slider-group">
+                <div class="mmc-slider-head">
+                  <label>速度估計靈敏度</label>
+                </div>
+                <div class="mode-pills" role="group" aria-label="速度估計靈敏度">
+                  <button type="button" class="mmc-seg-pill is-active" data-vel-sens="1" aria-pressed="true">1 最鈍</button>
+                  <button type="button" class="mmc-seg-pill" data-vel-sens="2" aria-pressed="false">2</button>
+                  <button type="button" class="mmc-seg-pill" data-vel-sens="3" aria-pressed="false">3</button>
+                  <button type="button" class="mmc-seg-pill" data-vel-sens="4" aria-pressed="false">4</button>
+                  <button type="button" class="mmc-seg-pill" data-vel-sens="5" aria-pressed="false">5 無濾波</button>
+                </div>
+                <p class="mmc-drawer-hint">1 最平滑、延遲約 0.4s；2/3 逐步更快跟上動作；4 幾乎即時但峰值顯示較小（門檻需同步調低）；5 無濾波純積分、反應最快但漂移可能累積。</p>
+              </div>
+            </div>
+
+            <div class="mmc-drawer-group">
               <div class="mmc-order-row">
                 <span class="mmc-order-label">休息時邊框燈效</span>
                 <div class="mmc-seg-pills" role="group" aria-label="休息時邊框燈效">

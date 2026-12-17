@@ -651,6 +651,20 @@
 
       <div class="drawer-group">
         <div class="drawer-row">
+          <span>速度估計靈敏度</span>
+        </div>
+        <div class="seg-pills">
+          <button type="button" class="seg-pill is-active" data-vel-sens="1" aria-pressed="true">1 最鈍</button>
+          <button type="button" class="seg-pill" data-vel-sens="2" aria-pressed="false">2</button>
+          <button type="button" class="seg-pill" data-vel-sens="3" aria-pressed="false">3</button>
+          <button type="button" class="seg-pill" data-vel-sens="4" aria-pressed="false">4</button>
+          <button type="button" class="seg-pill" data-vel-sens="5" aria-pressed="false">5 無濾波</button>
+        </div>
+        <p class="drawer-hint">1 最平滑、延遲約 0.4s；2/3 逐步更快跟上動作；4 幾乎即時但峰值顯示較小；5 無濾波純積分、反應最快但漂移可能累積。</p>
+      </div>
+
+      <div class="drawer-group">
+        <div class="drawer-row">
           <span>休息時邊框燈效</span>
         </div>
         <div class="seg-pills">
@@ -935,6 +949,17 @@
             b.classList.toggle('is-active', b === btn);
           });
           render();
+        });
+      });
+
+      // Velocity sensitivity pills (demo only toggles highlight; real filtering
+      // ladder lives in trainer.js)
+      document.querySelectorAll('[data-vel-sens]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-vel-sens]').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+            b.setAttribute('aria-pressed', String(b === btn));
+          });
         });
       });
 

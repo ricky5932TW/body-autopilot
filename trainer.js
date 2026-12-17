@@ -248,6 +248,7 @@
     kStrict: 2.5,
     phaseOrder: 'con_first',
     velocityThreshold: 0.7,
+    velocitySensitivity: 1,
     restLightStyle: 'resting_dim',
   };
 
@@ -305,7 +306,17 @@
   }
 
   // Pure DSP conditioning only (gravity LPF removal, Oja PCA u, 7Hz LPF aDom, jerk, rolling buf, auto-range)
-  function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec) {
+  // Sensitivity ladder: level 1 (smoothest) ... level 5 (no filter, pure integration).
+  // tau = leak time constant (Infinity = no leak), zupt = sustained-quiet ZUPT seconds (0 = off).
+  const VELOCITY_SENSITIVITY_LEVELS = [
+    { tau: 1.0, zupt: 0.35 },
+    { tau: 0.6, zupt: 0.3 },
+    { tau: 0.35, zupt: 0.22 },
+    { tau: 0.15, zupt: 0 },
+    { tau: Infinity, zupt: 0 },
+  ];
+
+  function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec, sensitivity = 1) {
     const dt = s.tPrev === null ? 0.02 : clamp(nowSec - s.tPrev, 0.005, 0.05);
     s.tPrev = nowSec;
 
@@ -358,29 +369,39 @@
     // (v = 0 while stationarily quiet for >= 0.35 s) re-anchors v and lets the
     // bias state b absorb residual gravity / axis misalignment between reps.
     const k = s.vKal;
-    const tauLeak = 1.0;
-    const decayLeak = Math.exp(-dt / tauLeak);
+    const level = VELOCITY_SENSITIVITY_LEVELS[clamp(Math.round(sensitivity) - 1, 0, VELOCITY_SENSITIVITY_LEVELS.length - 1)]
+      || VELOCITY_SENSITIVITY_LEVELS[0];
+    const tauLeak = level.tau;
+    const zuptSec = level.zupt;
+    const decayLeak = Number.isFinite(tauLeak) ? Math.exp(-dt / tauLeak) : 1;
     const aEff = s.aDom - k.b;
 
-    // --- Predict (2x2, by hand) ---
-    k.v = (k.v + aEff * dt) * decayLeak;
-    // F = [[decayLeak, -dt*decayLeak], [0, 1]]
-    const Pv1 = decayLeak * decayLeak * k.Pv
-      - 2 * decayLeak * dt * decayLeak * k.Pvb
-      + dt * dt * decayLeak * decayLeak * k.Pb;
-    const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
-    k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
-    k.Pvb = Pvb1;
-    k.Pb = k.Pb + (0.002 * dt) * (0.002 * dt);
+    // --- Predict (2x2, by hand; skipped in level 5 pure-integration mode where
+    // the covariance machinery has no meaning) ---
+    if (!Number.isFinite(tauLeak)) {
+      k.v += aEff * dt;
+    } else {
+      k.v = (k.v + aEff * dt) * decayLeak;
+      // F = [[decayLeak, -dt*decayLeak], [0, 1]]
+      const Pv1 = decayLeak * decayLeak * k.Pv
+        - 2 * decayLeak * dt * decayLeak * k.Pvb
+        + dt * dt * decayLeak * decayLeak * k.Pb;
+      const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
+      k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
+      k.Pvb = Pvb1;
+      k.Pb = k.Pb + (0.002 * dt) * (0.002 * dt);
+    }
 
     // --- ZUPT gate: sustained near-zero aDom (quiet between reps), NOT the
     // instantaneous zero-crossing at mid-rep max speed. Gate ceiling 0.6 m/s²:
     // sigmaNoise adapts up to 0.5, and 4*sigma would then swallow entire
     // low-amplitude rep signals as "quiet"; the cap keeps the gate below any
-    // meaningful rep acceleration while still anchoring during true rest. ---
-    const quietGate = Math.abs(s.aDom) < Math.min(0.6, Math.max(0.35, 2.5 * s.sigmaNoise));
-    k.quietDur = quietGate ? k.quietDur + dt : 0;
-    if (k.quietDur >= 0.35) {
+    // meaningful rep acceleration while still anchoring during true rest.
+    // Disabled entirely at sensitivity levels 4-5. ---
+    if (zuptSec > 0) {
+      const quietGate = Math.abs(s.aDom) < Math.min(0.6, Math.max(0.35, 2.5 * s.sigmaNoise));
+      k.quietDur = quietGate ? k.quietDur + dt : 0;
+      if (k.quietDur >= zuptSec) {
       // z = 0, H = [1, 0], R = 0.02^2. Joseph-free scalar update; both state
       // components move ALONG the innovation (b's cross term Pvb carries the
       // bias correction; note Kb can be negative, which is the correct sign for
@@ -398,6 +419,7 @@
       k.Pvb = Pvb2;
       // Soft bias constraint: keep b within a physically plausible residual range.
       k.b = clamp(k.b, -0.5, 0.5);
+      }
     }
 
     const alphaJ = dt / (0.04 + dt);
@@ -742,10 +764,15 @@
       ? Math.round(clamp(rawVel, 0.1, 1.5) * 20) / 20
       : DEFAULT_MMC_CONFIG.velocityThreshold;
     const restLightStyle = src.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim';
+    const rawSens = Number(src.velocitySensitivity);
+    const velocitySensitivity = Number.isFinite(rawSens) && rawSens >= 1 && rawSens <= 5
+      ? Math.round(rawSens)
+      : DEFAULT_MMC_CONFIG.velocitySensitivity;
     return {
       kStrict: Number.isFinite(k) ? Number(clamp(k, 1.5, 4.0).toFixed(1)) : DEFAULT_MMC_CONFIG.kStrict,
       phaseOrder: src.phaseOrder === 'ecc_first' ? 'ecc_first' : 'con_first',
       velocityThreshold,
+      velocitySensitivity,
       restLightStyle,
     };
   }
@@ -772,6 +799,11 @@
     }
     document.querySelectorAll('[data-rest-style]').forEach((btn) => {
       const active = btn.dataset.restStyle === cfg.restLightStyle;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    document.querySelectorAll('[data-vel-sens]').forEach((btn) => {
+      const active = Number(btn.dataset.velSens) === cfg.velocitySensitivity;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
@@ -1588,7 +1620,7 @@
   function ingestAccelerationSample(ax, ay, az, hasLinearAcc, nowMs, totalVec = null) {
     const s = mmcLive.dsp;
     const tSec = nowMs / 1000;
-    stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec);
+    stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec, mmcLive.config.velocitySensitivity);
 
     const liveVelAbs = Number.isFinite(s.vDom) ? Math.abs(s.vDom) : 0;
     mmcLive.liveVelAbs = liveVelAbs;
@@ -2732,6 +2764,11 @@
     document.querySelectorAll('[data-rest-style]').forEach((btn) => {
       btn.addEventListener('click', () => {
         applyMmcConfigChange({ restLightStyle: btn.dataset.restStyle });
+      });
+    });
+    document.querySelectorAll('[data-vel-sens]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyMmcConfigChange({ velocitySensitivity: Number(btn.dataset.velSens) });
       });
     });
     document.getElementById('mmc-cfg-k')?.addEventListener('input', (e) => {
