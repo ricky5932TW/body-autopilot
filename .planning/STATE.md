@@ -7,7 +7,7 @@ status: planning
 stopped_at: Phase 01.1 ready for planning
 last_updated: "2026-12-17T06:06:13.084Z"
 last_activity: 2026-12-17
-last_activity_desc: Completed quick task 261217-nro: 速度估計升級 ZUPT Kalman（靈敏+漂移有界），門檻下限放寬 0.10 m/s，18 tests pass
+last_activity_desc: Completed quick task 261217-ou1: 速度估計五段靈敏度預設（1 最鈍 → 5 無濾波），18 tests pass
 last_activity_desc: Tidied Phase 01.1 planning handoff — added 01.1-RESEARCH.md, defined MMC-01…MMC-06 requirements, filled ROADMAP Phase 01.1 details; next step is `$gsd-plan-phase 01.1`
 state_head: 7b60e88c81e206e070f30b55a0797e7374741b5b
 progress:
@@ -77,6 +77,7 @@ Progress: [█████░░░░░] 50%
 | 261217-jdx | 修正 MMC 訓練時手機螢幕自動變暗問題（強化 Wake Lock 重試與手勢恢復），並加寬六種燈效狀態的邊框光暈向內擴散範圍 | 2026-12-17 | 7b60e88 | [261217-jdx-mmc-wake-lock](./quick/261217-jdx-mmc-wake-lock/) |
 | 261217-mnd | 光校（暖黃快閃）觸發改為主軸速度而非加速度：洩漏積分器 τ=0.30s、新設定鍵 velocityThreshold（0.70 m/s）、UI 尺度與文案全改 m/s | 2026-12-17 | 70a59d5 | [261217-mnd-velocity-light-trigger](./quick/261217-mnd-velocity-light-trigger/) |
 | 261217-nro | 速度估計升級為 ZUPT-aided Kalman 濾波器（靈敏度提升、偏誤自吸收、組邊界重置保留偏誤），速度門檻下限 0.30→0.10 m/s | 2026-12-17 | fde62f8 | [261217-nro-kalman-velocity](./quick/261217-nro-kalman-velocity/) |
+| 261217-ou1 | 速度估計五段靈敏度預設（velocitySensitivity 1–5：1 現狀最鈍 → 5 無濾波純積分，τ_leak 1.0→∞、ZUPT 0.35→off，延遞 420→0ms） | 2026-12-17 | 1e1df62 | [261217-ou1-sensitivity-ladder](./quick/261217-ou1-sensitivity-ladder/) |
 
 ### Roadmap Evolution
 
