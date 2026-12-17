@@ -284,106 +284,103 @@
           <button type="button" class="btn btn-primary btn-block" id="save-set-btn">封存本組軌跡 (GIF)</button>
         </section>
 
-        <!-- SUB-PANEL 2: 肌肉念動 MMC 模板與生物力學分析 -->
-        <section id="train-sub-mmc" class="card train-subpanel mmc-panel" aria-labelledby="mmc-exercise-label" hidden>
-          <!-- 1-Row Top Bar -->
-          <div class="mmc-topbar">
-            <div class="mmc-topbar-left">
-              <h2 id="mmc-exercise-label" class="mmc-exercise-title">未命名動作</h2>
-            </div>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm mmc-settings-trigger"
-              id="mmc-settings-btn"
-              aria-expanded="false"
-              aria-controls="mmc-settings-drawer"
-            >⚙️ 設定</button>
-          </div>
+        <!-- SUB-PANEL 2: 肌肉念動 MMC 磁吸極簡介面 -->
+        <section id="train-sub-mmc" class="card train-subpanel mmc-panel" data-light="no_demo" aria-labelledby="mmc-top-status-text" hidden>
+          <div id="mmc-edge-glow" class="mmc-edge-glow" data-light="no_demo" aria-hidden="true"></div>
 
-          <!-- Glanceable Neutral Status Banner -->
-          <div id="mmc-live-banner" class="mmc-live-banner" data-state="idle" role="status" aria-live="polite">
-            <div class="mmc-banner-main">
-              <div class="mmc-banner-count tabular-nums" id="mmc-banner-reps">0 下</div>
-              <div class="mmc-banner-copy">
-                <span class="mmc-live-badge" id="mmc-live-badge">待機中</span>
-                <strong class="mmc-live-cue" id="mmc-live-cue">固定手機於手臂、胸口或器材上，點擊下方按鈕開始。</strong>
+          <div class="mmc-screen-inner">
+            <!-- Minimal Top Row -->
+            <header class="mmc-top-row">
+              <div class="mmc-exercise-pill">
+                <span class="mmc-status-dot" aria-hidden="true"></span>
+                <span id="mmc-top-status-text">未錄示範 · 未命名動作</span>
               </div>
-            </div>
-          </div>
+              <button
+                type="button"
+                class="mmc-icon-btn mmc-settings-trigger"
+                id="mmc-settings-btn"
+                aria-label="開啟設定與技術資訊"
+                aria-expanded="false"
+                aria-controls="mmc-settings-drawer"
+              >⚙️</button>
+            </header>
 
-          <!-- Primary Canvas with Top-Right View Toggle -->
-          <div class="canvas-shell mmc-canvas-shell">
-            <div class="mmc-canvas-toggle mode-pills" role="group" aria-label="畫布檢視模式">
-              <button type="button" class="range-btn is-active" id="mmc-view-template-btn" aria-pressed="true">模板</button>
-              <button type="button" class="range-btn" id="mmc-view-wave-btn" aria-pressed="false">即時波形</button>
-              <button type="button" class="range-btn" id="mmc-view-scope-btn" aria-pressed="false">示波器觸發</button>
-            </div>
-            <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="190" aria-label="肌肉念動模板走廊與加速度波形"></canvas>
-          </div>
+            <!-- Center Stage: Standby -->
+            <section class="mmc-center-stage" id="mmc-standby-stage">
+              <div class="mmc-stage-meta" id="mmc-standby-meta">紅燈長亮 · 未錄示範</div>
+              <div class="mmc-standby-badge" id="mmc-standby-title">尚未錄製示範</div>
+              <div class="mmc-countdown-num tabular-nums" id="mmc-countdown-num" aria-live="polite" hidden>3</div>
+              <p class="mmc-stage-sub" id="mmc-standby-sub">可先點「錄示範」做 2–5 下標準動作，或直接按「開啟訓練」。</p>
+            </section>
 
-          <!-- 2-Button Color-Coded Control Bar (>=48px buttons) -->
-          <div id="mmc-thumb-bar" class="mmc-thumb-bar">
-            <button
-              type="button"
-              class="btn mmc-primary-btn mmc-btn-template"
-              id="mmc-btn-template"
-              data-tpl-state="empty"
-            >錄製模板</button>
-            <button
-              type="button"
-              class="btn mmc-primary-btn mmc-btn-train"
-              id="mmc-btn-train"
-              data-train-state="idle"
-            >開始訓練</button>
-          </div>
+            <!-- Center Stage: Active Workout -->
+            <section class="mmc-center-stage" id="mmc-active-stage" hidden>
+              <div class="mmc-stage-meta tabular-nums" id="mmc-active-meta">第 1 組 · 綠燈呼吸</div>
+              <div class="mmc-rep-hero tabular-nums" id="mmc-rep-hero">0</div>
+              <p class="mmc-stage-sub" id="mmc-active-sub">加速度穩定，持續維持肌肉張力</p>
 
-          <!-- Compact Post-Set Secondary Actions -->
-          <div id="mmc-post-actions" class="mmc-post-actions" hidden>
-            <button type="button" class="btn btn-primary btn-sm mmc-post-btn" id="save-mmc-btn">儲存本組</button>
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm mmc-post-btn"
-              id="mmc-breakdown-toggle-btn"
-              aria-expanded="false"
-              aria-controls="mmc-breakdown-drawer"
-            >查看 0 下明細 ▴</button>
-          </div>
+              <div class="mmc-accel-meter-wrap" id="mmc-accel-meter-wrap">
+                <div class="mmc-accel-meter-track">
+                  <div class="mmc-accel-meter-fill" id="mmc-accel-fill"></div>
+                  <div class="mmc-accel-thresh-mark" id="mmc-accel-thresh-mark"></div>
+                </div>
+                <div class="mmc-accel-meter-caption tabular-nums">
+                  <span id="mmc-accel-live-val">即時 0.0 m/s²</span>
+                  <span id="mmc-accel-thresh-val">門檻 3.5 m/s²</span>
+                </div>
+              </div>
+            </section>
 
-          <!-- 2-Cell Kinematic KPI Strip -->
-          <div class="mmc-kpi-strip tabular-nums">
-            <div class="kpi-box">
-              <span class="kpi-label">有效張力 TUT / 總秒數</span>
-              <strong class="kpi-value" id="mmc-kpi-tut">—</strong>
-            </div>
-            <div class="kpi-box">
-              <span class="kpi-label">估算發力 / 離心均值</span>
-              <strong class="kpi-value" id="mmc-kpi-phases">—</strong>
-            </div>
-          </div>
+            <!-- Post-Session Summary Card -->
+            <section
+              class="mmc-session-summary"
+              id="mmc-session-summary"
+              role="region"
+              aria-label="本次訓練摘要"
+              hidden
+            >
+              <div class="mmc-summary-head">
+                <span class="mmc-summary-kicker">本次訓練完成</span>
+                <h3 class="mmc-summary-exercise" id="mmc-summary-exercise">未命名動作</h3>
+              </div>
+              <div class="mmc-summary-grid tabular-nums">
+                <div class="mmc-summary-stat">
+                  <span class="mmc-summary-label">完成組數</span>
+                  <strong class="mmc-summary-value" id="mmc-summary-sets">0 組</strong>
+                </div>
+                <div class="mmc-summary-stat">
+                  <span class="mmc-summary-label">總次數</span>
+                  <strong class="mmc-summary-value" id="mmc-summary-reps">0 下</strong>
+                </div>
+                <div class="mmc-summary-stat">
+                  <span class="mmc-summary-label">累計有效張力</span>
+                  <strong class="mmc-summary-value" id="mmc-summary-tut">0.0s</strong>
+                </div>
+              </div>
+              <div class="mmc-summary-actions">
+                <button type="button" class="mmc-summary-btn mmc-summary-btn-secondary" id="mmc-summary-drawer-btn">查看技術明細</button>
+                <button type="button" class="mmc-summary-btn mmc-summary-btn-primary" id="mmc-summary-dismiss-btn">返回待機</button>
+              </div>
+            </section>
 
-          <!-- Post-Set Collapsible Per-Rep Breakdown Drawer -->
-          <div id="mmc-breakdown-drawer" class="mmc-breakdown-drawer" hidden>
-            <div class="mmc-breakdown-head">
-              <span class="mmc-section-title">單下生物力學明細（點擊列高亮於畫布）</span>
-              <span class="mmc-breakdown-note">單 IMU 積分估算</span>
-            </div>
-            <div class="mmc-rep-table-wrap">
-              <table class="mmc-rep-table tabular-nums" aria-label="單下反覆明細">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>總秒數</th>
-                    <th>發力/離心</th>
-                    <th>峰值</th>
-                  </tr>
-                </thead>
-                <tbody id="mmc-rep-table-body"></tbody>
-              </table>
-            </div>
+            <!-- Bottom Glove-Friendly Controls: Standby -->
+            <footer class="mmc-controls-stack" id="mmc-standby-controls">
+              <button type="button" class="mmc-glove-btn mmc-btn-standby-demo" id="mmc-btn-demo">錄示範</button>
+              <button type="button" class="mmc-glove-btn mmc-btn-standby-start" id="mmc-btn-open">開啟訓練</button>
+            </footer>
+
+            <!-- Bottom Glove-Friendly Controls: Active Workout -->
+            <footer class="mmc-controls-stack" id="mmc-active-controls" hidden>
+              <button type="button" class="mmc-glove-btn mmc-btn-toggle-work" id="mmc-btn-toggle-work">切換休息（結算本組）</button>
+              <button type="button" class="mmc-glove-btn mmc-btn-end-hold" id="mmc-btn-end">
+                <div class="mmc-hold-fill" id="mmc-end-hold-fill" aria-hidden="true"></div>
+                <span id="mmc-end-btn-label">長按 1 秒結束本次訓練</span>
+              </button>
+            </footer>
           </div>
         </section>
 
-        <!-- Half-Height Settings Drawer (keeps Template Canvas visible above) -->
+        <!-- Consolidated Settings & Technical Drawer -->
         <aside
           id="mmc-settings-drawer"
           class="mmc-settings-drawer"
@@ -394,32 +391,101 @@
         >
           <div class="mmc-drawer-head">
             <div class="mmc-drawer-title-row">
-              <h3 id="mmc-settings-title">MMC 設定</h3>
+              <h3 id="mmc-settings-title">⚙️ 門檻與技術抽屜</h3>
               <span class="mmc-sync-badge" id="mmc-sync-badge" data-sync="idle">已同步</span>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="mmc-settings-close-btn">完成</button>
+            <button type="button" class="mmc-drawer-close" id="mmc-settings-close-btn">完成</button>
           </div>
 
           <div class="mmc-drawer-body">
-            <div class="mmc-slider-group">
-              <div class="mmc-slider-head">
-                <label for="mmc-cfg-k">模板顯示寬度 k</label>
-                <span class="mmc-slider-val tabular-nums" id="mmc-cfg-k-val">2.5</span>
-              </div>
-              <input id="mmc-cfg-k" type="range" min="1.5" max="4.0" step="0.1" value="2.5">
-            </div>
-
-            <div class="mmc-order-row">
-              <span class="mmc-order-label">動作相位順序（單 IMU 估算）</span>
-              <div class="mode-pills" role="group" aria-label="動作相位順序">
-                <button type="button" class="range-btn is-active" id="mmc-cfg-order-con" data-phase-order="con_first" aria-pressed="true">先向心</button>
-                <button type="button" class="range-btn" id="mmc-cfg-order-ecc" data-phase-order="ecc_first" aria-pressed="false">先離心</button>
+            <div class="mmc-drawer-group">
+              <div class="mmc-slider-group">
+                <div class="mmc-slider-head">
+                  <label for="mmc-cfg-accel-threshold">暖黃色快閃門檻（提醒慢一點）</label>
+                  <span class="mmc-slider-val tabular-nums" id="mmc-cfg-accel-threshold-val">3.5 m/s²</span>
+                </div>
+                <input id="mmc-cfg-accel-threshold" type="range" min="1.5" max="8.0" step="0.1" value="3.5">
+                <p class="mmc-drawer-hint">即時加速度超過此固定門檻即觸發邊框暖黃色快閃；低於門檻自動回到綠燈呼吸。</p>
               </div>
             </div>
 
-            <div class="mmc-tpl-manage-row">
-              <span class="mmc-order-label">目前動作模板</span>
-              <button type="button" class="btn btn-danger-outline btn-sm" id="mmc-demo-clear-btn" hidden>清除模板</button>
+            <div class="mmc-drawer-group">
+              <div class="mmc-order-row">
+                <span class="mmc-order-label">休息時邊框燈效</span>
+                <div class="mmc-seg-pills" role="group" aria-label="休息時邊框燈效">
+                  <button type="button" class="mmc-seg-pill is-active" id="mmc-cfg-rest-dim" data-rest-style="resting_dim" aria-pressed="true">暗藍微光</button>
+                  <button type="button" class="mmc-seg-pill" id="mmc-cfg-rest-off" data-rest-style="resting_off" aria-pressed="false">完全熄燈</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Consolidated Engineering Canvas & View Toggle -->
+            <div class="mmc-drawer-group">
+              <div class="mmc-drawer-row">
+                <span class="mmc-section-title">波形、模板與示波器</span>
+              </div>
+              <div class="canvas-shell mmc-canvas-shell">
+                <div class="mmc-canvas-toggle mode-pills" role="group" aria-label="畫布檢視模式">
+                  <button type="button" class="range-btn is-active" id="mmc-view-template-btn" aria-pressed="true">模板</button>
+                  <button type="button" class="range-btn" id="mmc-view-wave-btn" aria-pressed="false">即時波形</button>
+                  <button type="button" class="range-btn" id="mmc-view-scope-btn" aria-pressed="false">示波器觸發</button>
+                </div>
+                <canvas id="mmc-motion-canvas" class="mmc-motion-canvas" width="380" height="190" aria-label="肌肉念動模板走廊與加速度波形"></canvas>
+              </div>
+
+              <div class="mmc-kpi-strip tabular-nums">
+                <div class="kpi-box">
+                  <span class="kpi-label">有效張力 TUT / 總秒數</span>
+                  <strong class="kpi-value" id="mmc-kpi-tut">—</strong>
+                </div>
+                <div class="kpi-box">
+                  <span class="kpi-label">估算發力 / 離心均值</span>
+                  <strong class="kpi-value" id="mmc-kpi-phases">—</strong>
+                </div>
+              </div>
+
+              <div id="mmc-breakdown-drawer" class="mmc-breakdown-drawer" hidden>
+                <div class="mmc-breakdown-head">
+                  <span class="mmc-section-title">單下生物力學明細（點擊列高亮於畫布）</span>
+                  <span class="mmc-breakdown-note">單 IMU 積分估算</span>
+                </div>
+                <div class="mmc-rep-table-wrap">
+                  <table class="mmc-rep-table tabular-nums" aria-label="單下反覆明細">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>總秒數</th>
+                        <th>發力/離心</th>
+                        <th>峰值</th>
+                      </tr>
+                    </thead>
+                    <tbody id="mmc-rep-table-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="mmc-drawer-group">
+              <div class="mmc-slider-group">
+                <div class="mmc-slider-head">
+                  <label for="mmc-cfg-k">模板顯示寬度 k</label>
+                  <span class="mmc-slider-val tabular-nums" id="mmc-cfg-k-val">2.5</span>
+                </div>
+                <input id="mmc-cfg-k" type="range" min="1.5" max="4.0" step="0.1" value="2.5">
+              </div>
+
+              <div class="mmc-order-row">
+                <span class="mmc-order-label">動作相位順序（單 IMU 估算）</span>
+                <div class="mode-pills" role="group" aria-label="動作相位順序">
+                  <button type="button" class="range-btn is-active" id="mmc-cfg-order-con" data-phase-order="con_first" aria-pressed="true">先向心</button>
+                  <button type="button" class="range-btn" id="mmc-cfg-order-ecc" data-phase-order="ecc_first" aria-pressed="false">先離心</button>
+                </div>
+              </div>
+
+              <div class="mmc-tpl-manage-row">
+                <span class="mmc-order-label">目前動作模板</span>
+                <button type="button" class="btn btn-danger-outline btn-sm" id="mmc-demo-clear-btn" hidden>清除模板</button>
+              </div>
             </div>
 
             <div class="mmc-sim-section">
@@ -433,7 +499,7 @@
         </aside>
 
         <!-- Shared Session Sync & Log -->
-        <section class="card" aria-labelledby="train-log-heading">
+        <section id="train-sets-card" class="card" aria-labelledby="train-log-heading">
           <div class="card-head">
             <div>
               <h2 id="train-log-heading">今日訓練組數紀錄</h2>

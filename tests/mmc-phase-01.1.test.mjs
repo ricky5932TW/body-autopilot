@@ -215,3 +215,97 @@ test('MMC-06: per-exercise template storage isolates saves/clears, switches clea
     globalThis.document = prevDocument;
   }
 });
+
+test('MMC-02: resolveMmcLightState maps all 6 states, resting_off, and unknown fallbacks cleanly', () => {
+  assert.equal(trainer.resolveMmcLightState({ mode: 'recording', hasDemo: false }), 'recording');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'working', hasDemo: false }), 'working');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'warning', hasDemo: true }), 'warning');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'resting', hasDemo: true, restLightStyle: 'resting_dim' }), 'resting_dim');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'resting', hasDemo: true, restLightStyle: 'resting_off' }), 'resting_off');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'resting', hasDemo: true }), 'resting_dim');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'no_demo', hasDemo: false }), 'no_demo');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'ready', hasDemo: true }), 'ready');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'countdown', hasDemo: false }), 'no_demo');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'countdown', hasDemo: true }), 'ready');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'unknown_mode', hasDemo: false }), 'no_demo');
+  assert.equal(trainer.resolveMmcLightState({ mode: 'unknown_mode', hasDemo: true }), 'ready');
+  assert.equal(trainer.resolveMmcLightState(), 'no_demo');
+});
+
+test('MMC-02: styles.css and trainer.js implement immersive layout, 6-state edge glow timings, reduced motion, and Wake Lock', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(repoRoot, 'styles.css'), 'utf8');
+  const js = fs.readFileSync(path.join(repoRoot, 'trainer.js'), 'utf8');
+
+  assert.match(html, /id="mmc-edge-glow"/);
+  assert.match(html, /id="train-sub-mmc"[^>]*data-light="no_demo"/);
+
+  assert.match(css, /\.mmc-edge-glow\s*\{[^}]*position:\s*fixed/s);
+  assert.match(css, /@keyframes\s+pulse-record/);
+  assert.match(css, /@keyframes\s+breathe-green/);
+  assert.match(css, /@keyframes\s+flash-amber/);
+  assert.match(css, /pulse-record\s+1\.3s/);
+  assert.match(css, /breathe-green\s+2\.8s/);
+  assert.match(css, /flash-amber\s+0\.28s\s+steps\(2,\s*start\)/);
+  assert.match(css, /body\.mmc-immersive/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+  assert.match(js, /'wakeLock'\s+in\s+navigator/);
+  assert.match(js, /visibilitychange/);
+  assert.match(js, /function\s+requestMmcWakeLock/);
+  assert.match(js, /function\s+releaseMmcWakeLock/);
+});
+
+test('MMC-04: 開啟訓練 is never disabled in standby and 錄示範 requests iOS permission before 3s countdown', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(repoRoot, 'trainer.js'), 'utf8');
+
+  const openBtnMatch = html.match(/<button[^>]*id="mmc-btn-open"[^>]*>/);
+  assert.ok(openBtnMatch, '#mmc-btn-open button must exist in index.html');
+  assert.doesNotMatch(openBtnMatch[0], /\bdisabled\b/);
+  assert.match(html, /id="mmc-btn-demo"/);
+  assert.match(html, /id="mmc-countdown-num"/);
+
+  assert.match(js, /function\s+cancelMmcDemoCountdown\s*\(/);
+  const demoFnMatch = js.match(/async\s+function\s+startMmcDemoRecording\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(demoFnMatch, 'startMmcDemoRecording must exist in trainer.js');
+  const permIdx = demoFnMatch[0].indexOf('ensureMotionPermission');
+  const timerIdx = demoFnMatch[0].indexOf('setInterval');
+  assert.ok(permIdx >= 0 && timerIdx > permIdx, 'ensureMotionPermission must be invoked before countdown setInterval');
+});
+
+test('MMC-05: shouldAutoSaveMmcSet enforces positive finite reps and idempotency', () => {
+  assert.equal(trainer.shouldAutoSaveMmcSet({ reps: 0, alreadySaved: false }), false);
+  assert.equal(trainer.shouldAutoSaveMmcSet({ reps: -3, alreadySaved: false }), false);
+  assert.equal(trainer.shouldAutoSaveMmcSet({ reps: NaN, alreadySaved: false }), false);
+  assert.equal(trainer.shouldAutoSaveMmcSet({ reps: Infinity, alreadySaved: false }), false);
+  assert.equal(trainer.shouldAutoSaveMmcSet({ reps: 8, alreadySaved: false }), true);
+  assert.equal(trainer.shouldAutoSaveMmcSet({ reps: 8, alreadySaved: true }), false);
+  assert.equal(trainer.shouldAutoSaveMmcSet(), false);
+});
+
+test('MMC-05: glove-friendly controls, post-session summary, and consolidated ⚙️ settings drawer markup/styles', () => {
+  const html = fs.readFileSync(path.join(repoRoot, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(repoRoot, 'styles.css'), 'utf8');
+
+  assert.match(html, /id="mmc-session-summary"/);
+  assert.match(html, /id="mmc-summary-sets"/);
+  assert.match(html, /id="mmc-summary-reps"/);
+  assert.match(html, /id="mmc-summary-tut"/);
+  assert.match(html, /id="mmc-btn-end"/);
+  assert.match(html, /id="mmc-end-hold-fill"/);
+  assert.match(html, /id="mmc-btn-toggle-work"/);
+
+  const drawerMatch = html.match(/<aside[\s\S]*?id="mmc-settings-drawer"[\s\S]*?<\/aside>/);
+  assert.ok(drawerMatch, '#mmc-settings-drawer must exist in index.html');
+  const drawerHtml = drawerMatch[0];
+  assert.match(drawerHtml, /id="mmc-motion-canvas"/);
+  assert.match(drawerHtml, /id="mmc-cfg-accel-threshold"/);
+  assert.match(drawerHtml, /data-rest-style="resting_dim"/);
+  assert.match(drawerHtml, /data-rest-style="resting_off"/);
+  assert.match(drawerHtml, /id="mmc-rep-table-body"/);
+
+  const toggleHeightMatch = css.match(/\.mmc-btn-toggle-work\s*\{[^}]*min-height:\s*(\d+)px/s);
+  assert.ok(toggleHeightMatch, '.mmc-btn-toggle-work min-height must be declared in styles.css');
+  assert.ok(Number(toggleHeightMatch[1]) >= 80, `.mmc-btn-toggle-work min-height (${toggleHeightMatch[1]}px) must be >= 80px`);
+});

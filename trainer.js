@@ -56,6 +56,20 @@
       : 'working';
   }
 
+  function resolveMmcLightState({ mode, hasDemo, restLightStyle } = {}) {
+    if (mode === 'recording') return 'recording';
+    if (mode === 'working') return 'working';
+    if (mode === 'warning') return 'warning';
+    if (mode === 'resting') {
+      return restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim';
+    }
+    return hasDemo ? 'ready' : 'no_demo';
+  }
+
+  function shouldAutoSaveMmcSet({ reps, alreadySaved } = {}) {
+    return Boolean(Number.isFinite(reps) && reps > 0 && !alreadySaved);
+  }
+
   function loadTemplates() {
     try {
       const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
@@ -194,11 +208,15 @@
   function switchTrainSubTab(subName) {
     const target = subName === 'mmc' ? 'mmc' : 'path';
     if (target !== 'mmc') {
+      cancelMmcDemoCountdown();
       stopMotionTracking();
+      setMmcImmersive(false);
       closeMmcSettingsDrawer();
       if (mmcLive.demoPhase === 'demo_recording') {
         mmcLive.demoPhase = 'idle';
-        updateTemplateStatusUi();
+      }
+      if (mmcLive.uiMode !== 'no_demo' && mmcLive.uiMode !== 'ready') {
+        mmcLive.uiMode = getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo';
       }
     }
     const panels = {
@@ -217,6 +235,7 @@
     if (target === 'mmc') {
       updateMmcExerciseLabel();
       updateTemplateStatusUi();
+      renderMmcStage();
       drawMmcCanvas();
     }
   }
@@ -390,6 +409,18 @@
     motionHandler: null,
     motionSimTimer: null,
     demoPhase: 'idle', // 'idle' | 'demo_recording'
+    uiMode: 'no_demo', // 'no_demo' | 'ready' | 'countdown' | 'recording' | 'working' | 'warning' | 'resting' | 'summary'
+    immersiveActive: false,
+    wakeLockSentinel: null,
+    countdownTimer: null,
+    countdownSec: 0,
+    setNum: 1,
+    setSaved: false,
+    liveAccelAbs: 0,
+    lastRepDisplayed: 0,
+    sessionStats: { sets: 0, reps: 0, activeTutSec: 0 },
+    holdRaf: null,
+    holdStart: 0,
     postSet: false,
     viewMode: 'template', // 'template' | 'wave' | 'scope'
     breakdownOpen: false,
@@ -406,6 +437,62 @@
 
   function isMmcDemoMode() {
     return mmcLive.demoPhase === 'demo_recording';
+  }
+
+  async function requestMmcWakeLock() {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock?.request) {
+      return;
+    }
+    try {
+      const sentinel = await navigator.wakeLock.request('screen');
+      if (!mmcLive.immersiveActive) {
+        try {
+          sentinel.release();
+        } catch {
+          // Ignore release error
+        }
+        return;
+      }
+      mmcLive.wakeLockSentinel = sentinel;
+      if (typeof sentinel.addEventListener === 'function') {
+        sentinel.addEventListener('release', () => {
+          if (mmcLive.wakeLockSentinel === sentinel) {
+            mmcLive.wakeLockSentinel = null;
+          }
+        });
+      }
+    } catch {
+      // NotAllowedError / NotSupportedError — degrade silently without blocking workout
+    }
+  }
+
+  function releaseMmcWakeLock() {
+    const sentinel = mmcLive.wakeLockSentinel;
+    mmcLive.wakeLockSentinel = null;
+    if (sentinel) {
+      try {
+        sentinel.release();
+      } catch {
+        // Ignore release error
+      }
+    }
+  }
+
+  function setMmcImmersive(active) {
+    const next = Boolean(active);
+    if (next) {
+      mmcLive.immersiveActive = true;
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.classList.add('mmc-immersive');
+      }
+      requestMmcWakeLock();
+    } else {
+      mmcLive.immersiveActive = false;
+      if (typeof document !== 'undefined' && document.body) {
+        document.body.classList.remove('mmc-immersive');
+      }
+      releaseMmcWakeLock();
+    }
   }
 
   function sanitizeMmcConfigLocal(raw) {
@@ -431,9 +518,13 @@
     const kVal = document.getElementById('mmc-cfg-k-val');
     const conBtn = document.getElementById('mmc-cfg-order-con');
     const eccBtn = document.getElementById('mmc-cfg-order-ecc');
+    const threshInput = document.getElementById('mmc-cfg-accel-threshold');
+    const threshVal = document.getElementById('mmc-cfg-accel-threshold-val');
 
     if (kInput) kInput.value = String(cfg.kStrict);
     if (kVal) kVal.textContent = cfg.kStrict.toFixed(1);
+    if (threshInput) threshInput.value = cfg.accelThreshold.toFixed(1);
+    if (threshVal) threshVal.textContent = `${cfg.accelThreshold.toFixed(1)} m/s²`;
     if (conBtn && eccBtn) {
       const isEcc = cfg.phaseOrder === 'ecc_first';
       conBtn.classList.toggle('is-active', !isEcc);
@@ -441,6 +532,12 @@
       eccBtn.classList.toggle('is-active', isEcc);
       eccBtn.setAttribute('aria-pressed', String(isEcc));
     }
+    document.querySelectorAll('[data-rest-style]').forEach((btn) => {
+      const active = btn.dataset.restStyle === cfg.restLightStyle;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    updateMmcAccelMeter(mmcLive.liveAccelAbs);
   }
 
   function setMmcSyncBadge(state, text) {
@@ -457,56 +554,171 @@
     syncMmcConfigControls();
   }
 
-  function updateMmcExerciseLabel() {
-    const el = document.getElementById('mmc-exercise-label');
-    if (el) el.textContent = getExerciseName();
+  function updateMmcAccelMeter(accelAbs) {
+    const fill = document.getElementById('mmc-accel-fill');
+    const mark = document.getElementById('mmc-accel-thresh-mark');
+    const liveVal = document.getElementById('mmc-accel-live-val');
+    const threshVal = document.getElementById('mmc-accel-thresh-val');
+    const thresh = mmcLive.config.accelThreshold;
+    const val = Number.isFinite(accelAbs) ? Math.abs(accelAbs) : 0;
+    const maxScale = 8.0;
+    const fillPct = Math.min(100, (val / maxScale) * 100);
+    const threshPct = Math.min(100, (thresh / maxScale) * 100);
+
+    if (fill) {
+      fill.style.width = `${fillPct.toFixed(1)}%`;
+      fill.classList.toggle('over', val >= thresh);
+    }
+    if (mark) mark.style.left = `${threshPct.toFixed(1)}%`;
+    if (liveVal) liveVal.textContent = `即時 ${val.toFixed(1)} m/s²`;
+    if (threshVal) threshVal.textContent = `門檻 ${thresh.toFixed(1)} m/s²`;
   }
 
-  function updateMmcThumbBar() {
-    const tplBtn = document.getElementById('mmc-btn-template');
-    const trainBtn = document.getElementById('mmc-btn-train');
-    const postActions = document.getElementById('mmc-post-actions');
-    const breakdownBtn = document.getElementById('mmc-breakdown-toggle-btn');
+  function renderMmcStage() {
+    const panel = document.getElementById('train-sub-mmc');
+    if (!panel) return;
+    const glow = document.getElementById('mmc-edge-glow');
+    const topStatusText = document.getElementById('mmc-top-status-text');
+    const standbyStage = document.getElementById('mmc-standby-stage');
+    const activeStage = document.getElementById('mmc-active-stage');
+    const summaryCard = document.getElementById('mmc-session-summary');
+    const standbyControls = document.getElementById('mmc-standby-controls');
+    const activeControls = document.getElementById('mmc-active-controls');
+    const standbyMeta = document.getElementById('mmc-standby-meta');
+    const standbyTitle = document.getElementById('mmc-standby-title');
+    const standbySub = document.getElementById('mmc-standby-sub');
+    const countdownNum = document.getElementById('mmc-countdown-num');
+    const btnDemo = document.getElementById('mmc-btn-demo');
+    const activeMeta = document.getElementById('mmc-active-meta');
+    const repHero = document.getElementById('mmc-rep-hero');
+    const activeSub = document.getElementById('mmc-active-sub');
+    const accelWrap = document.getElementById('mmc-accel-meter-wrap');
+    const btnToggleWork = document.getElementById('mmc-btn-toggle-work');
 
+    const exerciseName = getExerciseName();
     const tpl = getCurrentExerciseMmcTemplate();
-    const isRecordingTpl = isMmcDemoMode();
-    const isTrainingActive = mmcLive.motionListening && !isRecordingTpl;
-    const repCount = mmcLive.setSummary?.repCount || 0;
+    const hasDemo = Boolean(tpl);
+    const mode = mmcLive.uiMode;
+    const light = resolveMmcLightState({
+      mode,
+      hasDemo,
+      restLightStyle: mmcLive.config.restLightStyle,
+    });
 
-    if (tplBtn) {
-      if (isRecordingTpl) {
-        tplBtn.dataset.tplState = 'recording';
-        tplBtn.textContent = '錄製中… 點擊完成';
-      } else if (tpl) {
-        tplBtn.dataset.tplState = 'ready';
-        tplBtn.textContent = `已有模板（${tpl.repCount || 0}下）· 重錄`;
+    panel.dataset.light = light;
+    if (glow) glow.dataset.light = light;
+
+    const isSummary = mode === 'summary';
+    const isActiveScreen = mode === 'working' || mode === 'warning' || mode === 'resting';
+    const isStandbyScreen = !isActiveScreen && !isSummary;
+
+    if (standbyStage) standbyStage.hidden = !isStandbyScreen;
+    if (standbyControls) standbyControls.hidden = !isStandbyScreen;
+    if (activeStage) activeStage.hidden = !isActiveScreen;
+    if (activeControls) activeControls.hidden = !isActiveScreen;
+    if (summaryCard) summaryCard.hidden = !isSummary;
+
+    if (isSummary) {
+      if (topStatusText) topStatusText.textContent = `訓練摘要 · ${exerciseName}`;
+      return;
+    }
+
+    if (isStandbyScreen) {
+      const isCountdown = mode === 'countdown' && mmcLive.countdownSec > 0;
+      if (countdownNum) {
+        countdownNum.hidden = !isCountdown;
+        if (isCountdown) countdownNum.textContent = String(mmcLive.countdownSec);
+      }
+      if (isCountdown) {
+        if (topStatusText) topStatusText.textContent = `準備錄示範 · ${exerciseName}`;
+        if (standbyMeta) standbyMeta.textContent = '3 秒視覺倒數 · 準備就位';
+        if (standbyTitle) standbyTitle.textContent = '雙手就位準備錄製';
+        if (standbySub) standbySub.textContent = '倒數結束後邊框轉為紅白慢閃即開始擷取示範基準。';
+        if (btnDemo) btnDemo.textContent = '取消倒數';
+      } else if (mode === 'recording') {
+        const demoReps = mmcLive.segmentedReps.length;
+        if (topStatusText) topStatusText.textContent = `錄示範中 · ${exerciseName}`;
+        if (standbyMeta) standbyMeta.textContent = '紅白慢閃 · 擷取基準';
+        if (standbyTitle) standbyTitle.textContent = demoReps > 0 ? `已偵測 ${demoReps} 下示範` : '正在錄製示範…';
+        if (standbySub) standbySub.textContent = '請完成 2–5 下標準控制動作，結束後再按一次完成。';
+        if (btnDemo) btnDemo.textContent = '完成示範';
+      } else if (hasDemo) {
+        if (topStatusText) topStatusText.textContent = `Ready · ${exerciseName}`;
+        if (standbyMeta) standbyMeta.textContent = '紫燈長亮 · READY';
+        if (standbyTitle) standbyTitle.textContent = `示範已就緒（${tpl.repCount || 0} 下）`;
+        if (standbySub) standbySub.textContent = '將手機磁吸在器械上，戴手套直接按下方「開啟訓練」。';
+        if (btnDemo) btnDemo.textContent = '重錄示範';
       } else {
-        tplBtn.dataset.tplState = 'empty';
-        tplBtn.textContent = '錄製模板';
+        if (topStatusText) topStatusText.textContent = `未錄示範 · ${exerciseName}`;
+        if (standbyMeta) standbyMeta.textContent = '紅燈長亮 · 未錄示範';
+        if (standbyTitle) standbyTitle.textContent = '尚未錄製示範';
+        if (standbySub) standbySub.textContent = '可先點「錄示範」做 2–5 下標準動作，或直接按「開啟訓練」。';
+        if (btnDemo) btnDemo.textContent = '錄示範';
+      }
+      return;
+    }
+
+    const reps = mmcLive.setSummary?.repCount || 0;
+    if (repHero) {
+      repHero.textContent = String(reps);
+      if (reps > mmcLive.lastRepDisplayed) {
+        mmcLive.lastRepDisplayed = reps;
+        repHero.classList.remove('bump');
+        void repHero.offsetWidth;
+        repHero.classList.add('bump');
+        setTimeout(() => repHero.classList.remove('bump'), 140);
       }
     }
+    if (accelWrap) accelWrap.hidden = mode === 'resting';
+    updateMmcAccelMeter(mmcLive.liveAccelAbs);
 
-    if (trainBtn) {
-      if (isTrainingActive) {
-        trainBtn.dataset.trainState = 'active';
-        trainBtn.textContent = '訓練中 · 點擊結束';
-      } else {
-        trainBtn.dataset.trainState = 'idle';
-        trainBtn.textContent = '開始訓練';
+    if (mode === 'working') {
+      if (topStatusText) topStatusText.textContent = `作組中 · 第 ${mmcLive.setNum} 組 · ${exerciseName}`;
+      if (activeMeta) activeMeta.textContent = `第 ${mmcLive.setNum} 組 · 綠燈呼吸`;
+      if (activeSub) activeSub.textContent = '加速度穩定，持續維持肌肉張力';
+      if (btnToggleWork) {
+        btnToggleWork.textContent = '切換休息（結算本組）';
+        btnToggleWork.classList.remove('is-resting');
+      }
+    } else if (mode === 'warning') {
+      if (topStatusText) topStatusText.textContent = `動作太快 · 第 ${mmcLive.setNum} 組 · ${exerciseName}`;
+      if (activeMeta) activeMeta.textContent = '暖黃色快閃 · 慢一點';
+      if (activeSub) activeSub.textContent = `加速度 ${mmcLive.liveAccelAbs.toFixed(1)} ≥ 門檻 ${mmcLive.config.accelThreshold.toFixed(1)} m/s²，放慢控制`;
+      if (btnToggleWork) {
+        btnToggleWork.textContent = '切換休息（結算本組）';
+        btnToggleWork.classList.remove('is-resting');
+      }
+    } else {
+      if (topStatusText) topStatusText.textContent = `休息中 · 已完成 ${mmcLive.setNum} 組 · ${exerciseName}`;
+      if (activeMeta) {
+        activeMeta.textContent = mmcLive.config.restLightStyle === 'resting_off' ? '熄燈 · 組間休息' : '暗藍微光 · 組間休息';
+      }
+      if (activeSub) activeSub.textContent = '已自動結算並暫停感測，準備好直接按大按鈕開下一組';
+      if (btnToggleWork) {
+        btnToggleWork.textContent = `開始第 ${mmcLive.setNum + 1} 組`;
+        btnToggleWork.classList.add('is-resting');
       }
     }
+  }
 
-    if (postActions) {
-      postActions.hidden = !(mmcLive.postSet && repCount > 0);
-    }
+  function setMmcLightMode(nextMode) {
+    mmcLive.uiMode = nextMode;
+    renderMmcStage();
+  }
 
-    if (breakdownBtn) {
-      breakdownBtn.textContent = mmcLive.breakdownOpen
-        ? `收合 ${repCount} 下明細 ▾`
-        : `查看 ${repCount} 下明細 ▴`;
-      breakdownBtn.setAttribute('aria-expanded', String(mmcLive.breakdownOpen));
-      breakdownBtn.disabled = repCount === 0;
+  function updateStandbyNotice(titleText, subText) {
+    const standbyTitle = document.getElementById('mmc-standby-title');
+    const standbySub = document.getElementById('mmc-standby-sub');
+    if (standbyTitle) standbyTitle.textContent = titleText;
+    if (standbySub) standbySub.textContent = subText;
+  }
+
+  function updateMmcExerciseLabel() {
+    const hasDemo = Boolean(getCurrentExerciseMmcTemplate());
+    if (mmcLive.uiMode === 'no_demo' || mmcLive.uiMode === 'ready') {
+      mmcLive.uiMode = hasDemo ? 'ready' : 'no_demo';
     }
+    renderMmcStage();
   }
 
   function updateTemplateStatusUi() {
@@ -526,23 +738,12 @@
     }
 
     const mmcClear = document.getElementById('mmc-demo-clear-btn');
-    if (mmcClear) mmcClear.hidden = !getCurrentExerciseMmcTemplate();
-    updateMmcThumbBar();
-  }
-
-  function updateMmcHud(stateName, badgeText, cueText, repCountOverride = null) {
-    const banner = document.getElementById('mmc-live-banner');
-    if (!banner) return;
-    banner.dataset.state = stateName || 'idle';
-    const badgeEl = document.getElementById('mmc-live-badge');
-    const cueEl = document.getElementById('mmc-live-cue');
-    const repsEl = document.getElementById('mmc-banner-reps');
-    if (badgeEl) badgeEl.textContent = badgeText;
-    if (cueEl) cueEl.textContent = cueText;
-    if (repsEl) {
-      const n = repCountOverride !== null ? repCountOverride : (mmcLive.setSummary?.repCount || 0);
-      repsEl.textContent = `${n} 下`;
+    const hasMmcTpl = Boolean(getCurrentExerciseMmcTemplate());
+    if (mmcClear) mmcClear.hidden = !hasMmcTpl;
+    if (mmcLive.uiMode === 'no_demo' || mmcLive.uiMode === 'ready') {
+      mmcLive.uiMode = hasMmcTpl ? 'ready' : 'no_demo';
     }
+    renderMmcStage();
   }
 
   function updateMmcKpis(summary) {
@@ -570,7 +771,6 @@
     if (!summary || !summary.reps || summary.reps.length === 0) {
       if (drawer) drawer.hidden = true;
       mmcLive.breakdownOpen = false;
-      updateMmcThumbBar();
       return;
     }
 
@@ -600,8 +800,8 @@
       tbody.appendChild(tr);
     });
 
-    if (drawer) drawer.hidden = !mmcLive.breakdownOpen;
-    updateMmcThumbBar();
+    if (drawer) drawer.hidden = false;
+    mmcLive.breakdownOpen = true;
   }
 
   function setMmcCanvasView(mode) {
@@ -1080,11 +1280,13 @@
     mmcLive.repFeatures = [];
     mmcLive.setSummary = null;
     mmcLive.lastDspEvalMs = 0;
+    mmcLive.liveAccelAbs = 0;
+    mmcLive.lastRepDisplayed = 0;
     mmcLive.dsp = createInertialState();
     mmcLive.scope = createScopeState();
     updateMmcKpis(null);
     renderMmcRepBreakdown();
-    updateMmcThumbBar();
+    renderMmcStage();
     drawMmcCanvas();
   }
 
@@ -1099,10 +1301,8 @@
       mmcLive.setSummary = null;
       updateMmcKpis(null);
       renderMmcRepBreakdown();
+      renderMmcStage();
       drawMmcCanvas();
-      if (isFinal) {
-        updateMmcHud('idle', '無完整次數', '未偵測到完整反覆週期，請再試一次', 0);
-      }
       return;
     }
 
@@ -1119,22 +1319,8 @@
 
     updateMmcKpis(summary);
     renderMmcRepBreakdown();
+    renderMmcStage();
     drawMmcCanvas();
-
-    const latestRep = summary.reps[summary.reps.length - 1];
-    if (isFinal) {
-      updateMmcHud(
-        'done',
-        '本組完成',
-        `TUT ${summary.activeTutSec.toFixed(1)}s / ${summary.totalSetSec.toFixed(1)}s · 估算發力/離心 ${summary.meanEstConSec.toFixed(2)}/${summary.meanEstEccSec.toFixed(2)}s`,
-        summary.repCount
-      );
-    } else {
-      const cue = latestRep
-        ? `第 ${latestRep.repIndex} 下 ${latestRep.durSec.toFixed(2)}s · 估算發力/離心 ${latestRep.estConSec.toFixed(2)}/${latestRep.estEccSec.toFixed(2)}s`
-        : `已偵測 ${summary.repCount} 下`;
-      updateMmcHud('active', '訓練中', cue, summary.repCount);
-    }
   }
 
   function evaluateMmcLive(includeTrailing = false) {
@@ -1154,7 +1340,7 @@
     mmcLive.segmentedReps = seg.reps.slice(0, readyCount);
 
     if (demoActive) {
-      updateMmcHud('recording', '模板錄製中', `已偵測約 ${seg.reps.length} 下動作，完成後點「錄製中… 點擊完成」`, seg.reps.length);
+      renderMmcStage();
       drawMmcCanvas();
       return;
     }
@@ -1165,6 +1351,17 @@
     const s = mmcLive.dsp;
     const tSec = nowMs / 1000;
     stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec);
+
+    const liveAbs = Number.isFinite(s.aDom) ? Math.abs(s.aDom) : 0;
+    mmcLive.liveAccelAbs = liveAbs;
+    if (mmcLive.uiMode === 'working' || mmcLive.uiMode === 'warning') {
+      const nextLight = evaluateWarningLight(s.aDom, mmcLive.config.accelThreshold);
+      if (nextLight !== mmcLive.uiMode) {
+        setMmcLightMode(nextLight);
+      } else {
+        updateMmcAccelMeter(liveAbs);
+      }
+    }
 
     const sample = {
       tSec,
@@ -1189,7 +1386,21 @@
     }
   }
 
+  function cancelMmcDemoCountdown() {
+    if (mmcLive.countdownTimer) {
+      clearInterval(mmcLive.countdownTimer);
+      mmcLive.countdownTimer = null;
+    }
+    mmcLive.countdownSec = 0;
+    const countdownEl = document.getElementById('mmc-countdown-num');
+    if (countdownEl) countdownEl.hidden = true;
+    if (mmcLive.uiMode === 'countdown') {
+      setMmcLightMode(getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo');
+    }
+  }
+
   function stopMotionTracking() {
+    cancelMmcDemoCountdown();
     if (mmcLive.motionHandler) {
       window.removeEventListener('devicemotion', mmcLive.motionHandler);
       mmcLive.motionHandler = null;
@@ -1202,7 +1413,48 @@
     if (typeof document !== 'undefined' && document.body) {
       document.body.classList.remove('is-sensing');
     }
-    updateMmcThumbBar();
+  }
+
+  function autoSaveCurrentMmcSet() {
+    const summary = mmcLive.setSummary;
+    const reps = summary?.repCount || 0;
+    if (!shouldAutoSaveMmcSet({ reps, alreadySaved: mmcLive.setSaved })) {
+      return false;
+    }
+    mmcLive.setSaved = true;
+    const exerciseName = getExerciseName();
+    const sets = loadTrainSets();
+    const repsDetail = (summary?.reps || []).map((r) => ({
+      repIndex: r.repIndex,
+      durSec: r.durSec,
+      estConSec: r.estConSec,
+      estEccSec: r.estEccSec,
+      areaBalanceRatio: r.areaBalanceRatio,
+      peakPos: r.peakPos,
+      peakNeg: r.peakNeg,
+    }));
+
+    sets.unshift({
+      type: 'mmc',
+      mode: 'motion',
+      createdAt: new Date().toISOString(),
+      exercise: exerciseName,
+      reps,
+      activeTutSec: summary?.activeTutSec ?? 0,
+      totalSetSec: summary?.totalSetSec ?? 0,
+      meanDurSec: summary?.meanDurSec ?? 0,
+      meanEstConSec: summary?.meanEstConSec ?? 0,
+      meanEstEccSec: summary?.meanEstEccSec ?? 0,
+      repsDetail,
+      summary: `TUT ${(summary.activeTutSec || 0).toFixed(1)}s / ${(summary.totalSetSec || 0).toFixed(1)}s · 估算發力/離心 ${(summary.meanEstConSec || 0).toFixed(2)}/${(summary.meanEstEccSec || 0).toFixed(2)}s`,
+    });
+    saveTrainSets(sets);
+    renderTrainSets();
+
+    mmcLive.sessionStats.sets += 1;
+    mmcLive.sessionStats.reps += reps;
+    mmcLive.sessionStats.activeTutSec += Number(summary.activeTutSec || 0);
+    return true;
   }
 
   function finishActiveMmcSet() {
@@ -1210,25 +1462,40 @@
     if (isMmcDemoMode()) return;
     mmcLive.postSet = true;
     evaluateMmcLive(true);
-    updateMmcThumbBar();
+    autoSaveCurrentMmcSet();
+    setMmcLightMode('resting');
   }
 
-  async function startMotionSensor() {
-    stopMotionTracking();
-    if (!('DeviceMotionEvent' in window)) {
-      updateMmcHud('idle', '不支援感測', '此裝置無加速度計，請點右上「⚙️」使用模擬測試', 0);
+  async function ensureMotionPermission() {
+    if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) {
+      updateStandbyNotice('不支援感測', '此裝置無加速度計，請點右上「⚙️」使用模擬測試');
+      toast('此裝置無加速度計，請點右上「⚙️」使用模擬測試。');
       return false;
     }
     try {
       if (typeof DeviceMotionEvent.requestPermission === 'function') {
         const perm = await DeviceMotionEvent.requestPermission();
         if (perm !== 'granted') {
-          updateMmcHud('idle', '未授權', '需要動作感測權限才能讀取加速度計', 0);
+          updateStandbyNotice('未授權動作感測', '需要動作感測權限才能讀取加速度計');
+          toast('需要動作感測權限才能讀取加速度計。');
           return false;
         }
       }
+      return true;
     } catch (err) {
-      updateMmcHud('idle', '授權失敗', `無法取得動作感測權限（${err.message}）`, 0);
+      updateStandbyNotice('授權失敗', `無法取得動作感測權限（${err?.message || '未知錯誤'}）`);
+      toast(`無法取得動作感測權限（${err?.message || '未知錯誤'}）`);
+      return false;
+    }
+  }
+
+  async function startMotionSensor({ skipPermission = false } = {}) {
+    stopMotionTracking();
+    if (!skipPermission) {
+      const granted = await ensureMotionPermission();
+      if (!granted) return false;
+    } else if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) {
+      updateStandbyNotice('不支援感測', '此裝置無加速度計，請點右上「⚙️」使用模擬測試');
       return false;
     }
 
@@ -1236,12 +1503,6 @@
     mmcLive.motionListening = true;
     if (typeof document !== 'undefined' && document.body) {
       document.body.classList.add('is-sensing');
-    }
-    updateMmcThumbBar();
-    if (mmcLive.demoPhase === 'demo_recording') {
-      updateMmcHud('recording', '模板錄製中', '請做 2–5 下標準動作，完成後點「錄製中… 點擊完成」', 0);
-    } else {
-      updateMmcHud('active', '訓練中', '追蹤主運動軸加速度並自動切分次數', 0);
     }
 
     mmcLive.motionHandler = (ev) => {
@@ -1272,6 +1533,17 @@
     return true;
   }
 
+  function openMmcSettingsDrawer() {
+    const drawer = document.getElementById('mmc-settings-drawer');
+    const btn = document.getElementById('mmc-settings-btn');
+    if (!drawer) return;
+    drawer.hidden = false;
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    syncMmcConfigControls();
+    renderMmcRepBreakdown();
+    drawMmcCanvas();
+  }
+
   function closeMmcSettingsDrawer() {
     const drawer = document.getElementById('mmc-settings-drawer');
     const btn = document.getElementById('mmc-settings-btn');
@@ -1281,22 +1553,26 @@
 
   function startMotionSimulation(scenario) {
     closeMmcSettingsDrawer();
+    cancelMmcDemoCountdown();
     stopMotionTracking();
     resetMmcSession();
+    if (!isMmcDemoMode()) {
+      if (mmcLive.uiMode !== 'resting' && mmcLive.uiMode !== 'working' && mmcLive.uiMode !== 'warning') {
+        mmcLive.setNum = 1;
+        mmcLive.sessionStats = { sets: 0, reps: 0, activeTutSec: 0 };
+      }
+      mmcLive.setSaved = false;
+      setMmcImmersive(true);
+      setMmcLightMode('working');
+    }
     mmcLive.motionListening = true;
     if (typeof document !== 'undefined' && document.body) {
       document.body.classList.add('is-sensing');
     }
-    updateMmcThumbBar();
 
     const startMs = performance.now();
     const durationSec = scenario === 'eccentric_fast' ? 9.2 : 11.4;
     const repIdxRef = { current: 0 };
-    if (isMmcDemoMode()) {
-      updateMmcHud('recording', '模板模擬中', '正在產生示範波形，完成後點「錄製中… 點擊完成」', 0);
-    } else {
-      updateMmcHud('active', '模擬訓練中', scenario === 'eccentric_fast' ? '模擬：快放波形組…' : '模擬：穩定節奏組…', 0);
-    }
 
     mmcLive.motionSimTimer = setInterval(() => {
       const nowMs = performance.now();
@@ -1316,16 +1592,37 @@
   }
 
   async function startMmcDemoRecording() {
-    mmcLive.demoPhase = 'demo_recording';
-    setMmcCanvasView('wave');
-    updateTemplateStatusUi();
-    const ok = await startMotionSensor();
-    if (!ok) {
-      mmcLive.demoPhase = 'idle';
+    cancelMmcDemoCountdown();
+    const permitted = await ensureMotionPermission();
+    if (!permitted) return;
+
+    mmcLive.countdownSec = 3;
+    setMmcLightMode('countdown');
+
+    mmcLive.countdownTimer = setInterval(async () => {
+      mmcLive.countdownSec -= 1;
+      if (mmcLive.countdownSec > 0) {
+        const countdownEl = document.getElementById('mmc-countdown-num');
+        if (countdownEl) countdownEl.textContent = String(mmcLive.countdownSec);
+        return;
+      }
+      clearInterval(mmcLive.countdownTimer);
+      mmcLive.countdownTimer = null;
+      mmcLive.countdownSec = 0;
+      const countdownEl = document.getElementById('mmc-countdown-num');
+      if (countdownEl) countdownEl.hidden = true;
+
+      mmcLive.demoPhase = 'demo_recording';
+      setMmcCanvasView('wave');
+      setMmcLightMode('recording');
+      const ok = await startMotionSensor({ skipPermission: true });
+      if (!ok) {
+        mmcLive.demoPhase = 'idle';
+        setMmcLightMode(getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo');
+        return;
+      }
       updateTemplateStatusUi();
-      return;
-    }
-    updateTemplateStatusUi();
+    }, 1000);
   }
 
   function finishMmcDemoRecording() {
@@ -1333,6 +1630,7 @@
 
     if (!window.SignalTemplate) {
       mmcLive.demoPhase = 'idle';
+      setMmcLightMode(getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo');
       updateTemplateStatusUi();
       return;
     }
@@ -1340,9 +1638,10 @@
     if (seg.reps.length === 0) {
       mmcLive.demoPhase = 'idle';
       setMmcCanvasView(getCurrentExerciseMmcTemplate() ? 'template' : 'wave');
+      setMmcLightMode(getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo');
       updateTemplateStatusUi();
-      updateMmcHud('idle', '偵測不足', '未偵測到完整反覆次數，請再點擊「錄製模板」重試', 0);
-      toast('未偵測到完整反覆次數，請再點擊「錄製模板」重試。');
+      updateStandbyNotice('偵測不足', '未偵測到完整反覆次數，請再點擊「錄示範」重試');
+      toast('未偵測到完整反覆次數，請再點擊「錄示範」重試。');
       return;
     }
 
@@ -1355,19 +1654,76 @@
     saveCurrentExerciseMmcTemplate(tpl);
     resetMmcSession();
     setMmcCanvasView('template');
+    setMmcLightMode('ready');
     updateTemplateStatusUi();
 
     const trimmedPct = Math.round((1 - seg.trimSummary.keptSamples / Math.max(1, seg.trimSummary.totalSamples)) * 100);
     const dropMsg = seg.trimSummary.droppedEdgeReps > 0 ? `（剔除 ${seg.trimSummary.droppedEdgeReps} 段邊界雜訊）` : '';
     const periodNote = seg.periodSec ? ` · 週期 ${seg.periodSec}s` : '';
     toast(`已裁減 ${trimmedPct}% 前後空白${dropMsg}，擷取 ${tpl.repCount} 下${periodNote}建立肌肉念動模板！`);
-    updateMmcHud('idle', '模板已就緒', `平均 ${tpl.meanDurSec}s/下 · 估算發力/離心 ${tpl.meanEstConSec}/${tpl.meanEstEccSec}s`, tpl.repCount);
+  }
+
+  async function startMmcWorkoutSession() {
+    cancelMmcDemoCountdown();
+    if (isMmcDemoMode()) {
+      mmcLive.demoPhase = 'idle';
+    }
+    mmcLive.setNum = 1;
+    mmcLive.setSaved = false;
+    mmcLive.liveAccelAbs = 0;
+    mmcLive.lastRepDisplayed = 0;
+    mmcLive.sessionStats = { sets: 0, reps: 0, activeTutSec: 0 };
+
+    const ok = await startMotionSensor();
+    if (!ok) return;
+    setMmcImmersive(true);
+    setMmcLightMode('working');
+  }
+
+  async function toggleMmcWorkRest() {
+    if (mmcLive.uiMode === 'resting') {
+      mmcLive.setNum += 1;
+      mmcLive.setSaved = false;
+      mmcLive.liveAccelAbs = 0;
+      mmcLive.lastRepDisplayed = 0;
+      const ok = await startMotionSensor();
+      if (ok) { setMmcLightMode('working'); }
+      return;
+    }
+    stopMotionTracking();
+    mmcLive.postSet = true;
+    evaluateMmcLive(true);
+    autoSaveCurrentMmcSet();
+    setMmcLightMode('resting');
+  }
+
+  function endMmcWorkoutSession() {
+    const wasWorking = mmcLive.uiMode === 'working' || mmcLive.uiMode === 'warning';
+    stopMotionTracking();
+    if (wasWorking) {
+      mmcLive.postSet = true;
+      evaluateMmcLive(true);
+      autoSaveCurrentMmcSet();
+    }
+    setMmcImmersive(false);
+
+    const exEl = document.getElementById('mmc-summary-exercise');
+    const setsEl = document.getElementById('mmc-summary-sets');
+    const repsEl = document.getElementById('mmc-summary-reps');
+    const tutEl = document.getElementById('mmc-summary-tut');
+    if (exEl) exEl.textContent = getExerciseName();
+    if (setsEl) setsEl.textContent = `${mmcLive.sessionStats.sets} 組`;
+    if (repsEl) repsEl.textContent = `${mmcLive.sessionStats.reps} 下`;
+    if (tutEl) tutEl.textContent = `${mmcLive.sessionStats.activeTutSec.toFixed(1)}s`;
+
+    setMmcLightMode('summary');
   }
 
   function renderMmcModule() {
     updateMmcExerciseLabel();
     hydrateMmcConfigFromBridge();
     updateTemplateStatusUi();
+    renderMmcStage();
     drawMmcCanvas();
   }
 
@@ -2079,14 +2435,15 @@
     document.getElementById('mmc-view-wave-btn')?.addEventListener('click', () => setMmcCanvasView('wave'));
     document.getElementById('mmc-view-scope-btn')?.addEventListener('click', () => setMmcCanvasView('scope'));
 
-    // MMC Half-Height Settings Drawer
-    document.getElementById('mmc-settings-btn')?.addEventListener('click', (e) => {
+    // MMC Consolidated Settings & Technical Drawer
+    document.getElementById('mmc-settings-btn')?.addEventListener('click', () => {
       const drawer = document.getElementById('mmc-settings-drawer');
       if (!drawer) return;
-      const opening = drawer.hidden;
-      drawer.hidden = !opening;
-      e.currentTarget.setAttribute('aria-expanded', String(opening));
-      if (opening) syncMmcConfigControls();
+      if (drawer.hidden) {
+        openMmcSettingsDrawer();
+      } else {
+        closeMmcSettingsDrawer();
+      }
     });
 
     document.getElementById('mmc-settings-close-btn')?.addEventListener('click', closeMmcSettingsDrawer);
@@ -2094,6 +2451,12 @@
     const applyMmcConfigChange = (partial) => {
       mmcLive.config = sanitizeMmcConfigLocal({ ...mmcLive.config, ...partial });
       syncMmcConfigControls();
+      if (mmcLive.uiMode === 'working' || mmcLive.uiMode === 'warning') {
+        const nextLight = evaluateWarningLight(mmcLive.liveAccelAbs, mmcLive.config.accelThreshold);
+        setMmcLightMode(nextLight);
+      } else {
+        renderMmcStage();
+      }
       if (mmcLive.segmentedReps.length > 0 && !isMmcDemoMode()) {
         analyzeSegmentedRepsAndRender(mmcLive.postSet);
       } else {
@@ -2112,6 +2475,14 @@
       }
     };
 
+    document.getElementById('mmc-cfg-accel-threshold')?.addEventListener('input', (e) => {
+      applyMmcConfigChange({ accelThreshold: Number(e.target.value) });
+    });
+    document.querySelectorAll('[data-rest-style]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyMmcConfigChange({ restLightStyle: btn.dataset.restStyle });
+      });
+    });
     document.getElementById('mmc-cfg-k')?.addEventListener('input', (e) => {
       applyMmcConfigChange({ kStrict: Number(e.target.value) });
     });
@@ -2122,76 +2493,78 @@
       applyMmcConfigChange({ phaseOrder: 'ecc_first' });
     });
 
-    // MMC 2-Button Color-Coded Controls
-    document.getElementById('mmc-btn-template')?.addEventListener('click', () => {
-      if (isMmcDemoMode()) {
+    // Minimalist Standby Controls (Demo Countdown + Template-Optional Start)
+    document.getElementById('mmc-btn-demo')?.addEventListener('click', () => {
+      if (mmcLive.countdownTimer) {
+        cancelMmcDemoCountdown();
+      } else if (isMmcDemoMode()) {
         finishMmcDemoRecording();
       } else {
         startMmcDemoRecording();
       }
     });
 
-    document.getElementById('mmc-btn-train')?.addEventListener('click', () => {
-      const isTrainingActive = mmcLive.motionListening && !isMmcDemoMode();
-      if (isTrainingActive) {
-        finishActiveMmcSet();
-      } else {
-        if (isMmcDemoMode()) {
-          mmcLive.demoPhase = 'idle';
-          updateTemplateStatusUi();
-        }
-        startMotionSensor();
-      }
+    document.getElementById('mmc-btn-open')?.addEventListener('click', () => {
+      startMmcWorkoutSession();
     });
 
-    document.getElementById('mmc-breakdown-toggle-btn')?.addEventListener('click', () => {
-      mmcLive.breakdownOpen = !mmcLive.breakdownOpen;
-      renderMmcRepBreakdown();
+    // Active Workout Controls (Oversized Work <-> Rest Toggle + 1s rAF Long-Press End)
+    document.getElementById('mmc-btn-toggle-work')?.addEventListener('click', () => {
+      toggleMmcWorkRest();
     });
+
+    const btnEnd = document.getElementById('mmc-btn-end');
+    const endHoldFill = document.getElementById('mmc-end-hold-fill');
+    const END_HOLD_MS = 1000;
+
+    const cancelEndHold = () => {
+      if (mmcLive.holdRaf) {
+        cancelAnimationFrame(mmcLive.holdRaf);
+        mmcLive.holdRaf = null;
+      }
+      if (endHoldFill) endHoldFill.style.width = '0%';
+    };
+
+    if (btnEnd) {
+      btnEnd.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        cancelEndHold();
+        mmcLive.holdStart = performance.now();
+        const tick = (now) => {
+          const elapsed = now - mmcLive.holdStart;
+          const pct = Math.min(100, (elapsed / END_HOLD_MS) * 100);
+          if (endHoldFill) endHoldFill.style.width = `${pct}%`;
+          if (elapsed >= END_HOLD_MS) {
+            cancelEndHold();
+            endMmcWorkoutSession();
+            return;
+          }
+          mmcLive.holdRaf = requestAnimationFrame(tick);
+        };
+        mmcLive.holdRaf = requestAnimationFrame(tick);
+      });
+      btnEnd.addEventListener('pointerup', cancelEndHold);
+      btnEnd.addEventListener('pointerleave', cancelEndHold);
+      btnEnd.addEventListener('pointercancel', cancelEndHold);
+    }
+
+    // Post-Session Summary Card Actions
+    document.getElementById('mmc-summary-drawer-btn')?.addEventListener('click', () => {
+      openMmcSettingsDrawer();
+    });
+    document.getElementById('mmc-summary-dismiss-btn')?.addEventListener('click', () => {
+      setMmcLightMode(getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo');
+    });
+
     document.getElementById('mmc-motion-sim-ok-btn')?.addEventListener('click', () => startMotionSimulation('controlled_fatigue'));
     document.getElementById('mmc-motion-sim-fast-btn')?.addEventListener('click', () => startMotionSimulation('eccentric_fast'));
 
     document.getElementById('mmc-demo-clear-btn')?.addEventListener('click', () => {
       clearCurrentExerciseMmcTemplate();
       resetMmcSession();
+      setMmcLightMode('no_demo');
       updateTemplateStatusUi();
-      updateMmcHud('idle', '模板已清除', '已移除肌肉念動模板', 0);
       toast('已清除肌肉念動模板。');
-    });
-
-    document.getElementById('save-mmc-btn')?.addEventListener('click', () => {
-      const exerciseName = getExerciseName();
-      const sets = loadTrainSets();
-      const summary = mmcLive.setSummary;
-      const repsDetail = (summary?.reps || []).map((r) => ({
-        repIndex: r.repIndex,
-        durSec: r.durSec,
-        estConSec: r.estConSec,
-        estEccSec: r.estEccSec,
-        areaBalanceRatio: r.areaBalanceRatio,
-        peakPos: r.peakPos,
-        peakNeg: r.peakNeg,
-      }));
-
-      sets.unshift({
-        type: 'mmc',
-        mode: 'motion',
-        createdAt: new Date().toISOString(),
-        exercise: exerciseName,
-        reps: summary?.repCount || 0,
-        activeTutSec: summary?.activeTutSec ?? 0,
-        totalSetSec: summary?.totalSetSec ?? 0,
-        meanDurSec: summary?.meanDurSec ?? 0,
-        meanEstConSec: summary?.meanEstConSec ?? 0,
-        meanEstEccSec: summary?.meanEstEccSec ?? 0,
-        repsDetail,
-        summary: summary && summary.repCount > 0
-          ? `TUT ${summary.activeTutSec.toFixed(1)}s / ${summary.totalSetSec.toFixed(1)}s · 估算發力/離心 ${summary.meanEstConSec.toFixed(2)}/${summary.meanEstEccSec.toFixed(2)}s`
-          : '已完成感測紀錄',
-      });
-      saveTrainSets(sets);
-      renderTrainSets();
-      toast(`已儲存「${exerciseName}」MMC 組紀錄。`);
     });
 
     // Trajectory Camera controls
@@ -2359,14 +2732,24 @@
         drawMmcCanvas();
       }
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && mmcLive.immersiveActive) {
+        requestMmcWakeLock();
+      }
+    });
     window.addEventListener('body-autopilot:tab-changed', (ev) => {
       if (ev.detail?.tab !== 'train') {
+        cancelMmcDemoCountdown();
         stopMotionTracking();
+        setMmcImmersive(false);
         closeMmcSettingsDrawer();
         if (mmcLive.demoPhase === 'demo_recording') {
           mmcLive.demoPhase = 'idle';
-          updateTemplateStatusUi();
         }
+        if (mmcLive.uiMode !== 'no_demo' && mmcLive.uiMode !== 'ready') {
+          mmcLive.uiMode = getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo';
+        }
+        updateTemplateStatusUi();
       } else {
         updateMmcExerciseLabel();
         updateTemplateStatusUi();
@@ -2390,6 +2773,8 @@
       normalizeExerciseKey,
       migrateLegacyMmcTemplate,
       evaluateWarningLight,
+      resolveMmcLightState,
+      shouldAutoSaveMmcSet,
       getMmcTemplateForExercise,
       getCurrentExerciseMmcTemplate,
       saveCurrentExerciseMmcTemplate,
