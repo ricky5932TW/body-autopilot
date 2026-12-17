@@ -306,13 +306,14 @@
   }
 
   // Pure DSP conditioning only (gravity LPF removal, Oja PCA u, 7Hz LPF aDom, jerk, rolling buf, auto-range)
-  // Sensitivity ladder: level 1 (smoothest) ... level 5 (no filter, pure integration).
-  // tau = leak time constant (Infinity = no leak), zupt = sustained-quiet ZUPT seconds (0 = off).
+  // Sensitivity ladder: level 1 (least sensitive, smallest readings) ... level 5
+  // (no filter, pure integration, largest readings). Monotonically increasing
+  // peak gain AND decreasing lag; zupt = sustained-quiet ZUPT seconds (0 = off).
   const VELOCITY_SENSITIVITY_LEVELS = [
+    { tau: 0.3, zupt: 0.35 },
+    { tau: 0.6, zupt: 0.35 },
     { tau: 1.0, zupt: 0.35 },
-    { tau: 0.6, zupt: 0.3 },
-    { tau: 0.35, zupt: 0.22 },
-    { tau: 0.15, zupt: 0 },
+    { tau: 2.0, zupt: 0.35 },
     { tau: Infinity, zupt: 0 },
   ];
 
@@ -401,7 +402,18 @@
     if (zuptSec > 0) {
       const quietGate = Math.abs(s.aDom) < Math.min(0.6, Math.max(0.35, 2.5 * s.sigmaNoise));
       k.quietDur = quietGate ? k.quietDur + dt : 0;
-      if (k.quietDur >= zuptSec) {
+      // Anchor only when the velocity is genuinely settling: either v is moving
+      // AWAY from its drive (sign(v) !== sign(aEff), decelerating toward zero) or
+      // v has already reached the leak steady-state |aEff|*tau that this
+      // acceleration can sustain (drift plateau). During continuous reps the
+      // aDom zero-crossing at peak speed has |v| >> |aEff|*tau, so the zero-velocity
+      // pseudo-measurement can no longer flatten peaks (the "no velocity reading"
+      // regression). During true rest the plateau/decay condition engages and b
+      // absorbs the residual as before.
+      const settling = k.v === 0
+        || Math.sign(k.v) !== Math.sign(aEff)
+        || Math.abs(k.v) <= Math.abs(aEff) * tauLeak + 0.02;
+      if (k.quietDur >= zuptSec && settling) {
       // z = 0, H = [1, 0], R = 0.02^2. Joseph-free scalar update; both state
       // components move ALONG the innovation (b's cross term Pvb carries the
       // bias correction; note Kb can be negative, which is the correct sign for

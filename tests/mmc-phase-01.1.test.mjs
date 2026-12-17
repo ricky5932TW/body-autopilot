@@ -95,16 +95,16 @@ test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deter
     [-0.1, -0.4, -0.1, 0.20],
   ];
   const expected = [
-    { aDom: 0.09359698258904876, vDom: 0.0018348727631860213, jerk: 1.5599497098174795, range: 1.237549409101498 },
-    { aDom: 0.5645784110799434, vDom: 0.012866520038525567, jerk: 8.8896569480599, range: 1.2317051629998323 },
-    { aDom: 1.4266416125290267, vDom: 0.040579590189540778, jerk: 20.294157989524656, range: 1.3420245335321226 },
-    { aDom: 2.4546622683119086, vDom: 0.087897194443429361, jerk: 30.66311625606447, range: 1.6872851939036755 },
-    { aDom: 2.6762527997851313, vDom: 0.13862190225649285, jerk: 24.13525302859669, range: 2.0188913550692233 },
-    { aDom: 1.8972887210543905, vDom: 0.17307140242822067, jerk: 3.107434040218781, range: 2.183816804009719 },
-    { aDom: 0.43912626482638917, vDom: 0.17825297869142098, jerk: -22.23108491032083, range: 2.3157571631621154 },
-    { aDom: -1.4313381038354551, vDom: 0.14666341901764979, jerk: -45.9951294179113, range: 2.4213094504840327 },
-    { aDom: -1.762388311524549, vDom: 0.10920947504757918, jerk: -36.18092307342577, range: 2.5057512803415665 },
-    { aDom: -1.1284403517995731, vDom: 0.084925067839369289, jerk: -13.554816053534244, range: 2.5733047442275936 },
+    { aDom: 0.09359698258904876, vDom: 0.0017512126197987566, jerk: 1.5599497098174795, range: 1.237549409101498 },
+    { aDom: 0.5645784110799434, vDom: 0.012201612581364039, jerk: 8.8896569480599, range: 1.2317051629998323 },
+    { aDom: 1.4266416125290267, vDom: 0.038107357671669229, jerk: 20.294157989524656, range: 1.3420245335321226 },
+    { aDom: 2.4546622683119086, vDom: 0.081576773240931696, jerk: 30.66311625606447, range: 1.6872851939036755 },
+    { aDom: 2.6762527997851313, vDom: 0.12638870494142027, jerk: 24.13525302859669, range: 2.0188913550692233 },
+    { aDom: 1.8972887210543905, vDom: 0.15373605332516052, jerk: 3.107434040218781, range: 2.183816804009719 },
+    { aDom: 0.43912626482638917, vDom: 0.15203726549799954, jerk: -22.23108491032083, range: 2.3157571631621154 },
+    { aDom: -1.4313381038354551, vDom: 0.11545138797688557, jerk: -45.9951294179113, range: 2.4213094504840327 },
+    { aDom: -1.762388311524549, vDom: 0.075031048368585915, jerk: -36.18092307342577, range: 2.5057512803415665 },
+    { aDom: -1.1284403517995731, vDom: 0.049078793217056535, jerk: -13.554816053534244, range: 2.5733047442275936 },
   ];
 
   samples.forEach(([ax, ay, az, ts], idx) => {
@@ -129,41 +129,51 @@ test('MMC-03 (velocity trigger): ZUPT Kalman estimator is sensitive, drift-bound
   assert.ok(state.vKal.v > 0.1, `steady-state velocity must track constant accel (got ${state.vKal.v})`);
 
   // ZUPT: after sustained deep quiet (rest between sets), velocity re-anchors to
-  // ~0 and bias converges toward the constant input residual. During the first
-  // moments of quiet the prediction step still pushes v with (aDom - b), so the
-  // anchor converges over ~2 s; the bounded transient is covered by the drift
-  // test below.
+  // ~0. During the first moments of quiet the prediction step still pushes v with
+  // (aDom - b), so the anchor converges over a few seconds; 12 s is enough at L1.
   const t0 = 300 * 0.02;
-  for (let i = 1; i <= 200; i += 1) {
+  for (let i = 1; i <= 600; i += 1) {
     trainer.stepInertialSample(state, 0, 0, 0, true, t0 + i * 0.02);
   }
-  assert.ok(Math.abs(state.vKal.v) < 0.05, `ZUPT must re-anchor velocity to ~0 (got ${state.vKal.v})`);
+  assert.ok(Math.abs(state.vKal.v) < 0.01, `ZUPT must re-anchor velocity to ~0 (got ${state.vKal.v})`);
 
-  // Sensitivity: on a 2 s sinusoid rep the Kalman peak must reach >= 0.85x the
-  // theoretical peak |v| = A/omega (the old 0.3 s leaky integrator gave ~0.69x).
-  // ZUPT never fires here: |aDom| only dips below 0.35 m/s² for < 0.35 s at the
-  // mid-rep velocity peak, exactly the sustained-gate design goal.
+  // Sensitivity ladder monotonicity: peak |v| must INCREASE with level (L1 least
+  // sensitive -> L5 no filter), fixing the inverted-ladder regression where
+  // higher levels read smaller.
   const A = 1.5;
   const omega = Math.PI; // 2 s period
-  const sens = trainer.createInertialState();
-  let peak = 0;
-  let quietMax = 0;
-  for (let i = 1; i <= 400; i += 1) {
-    const t = i * 0.02;
-    const out = trainer.stepInertialSample(sens, 0, A * Math.sin(omega * t), 0, true, t);
-    peak = Math.max(peak, Math.abs(out.vDom));
-    quietMax = Math.max(quietMax, sens.vKal.quietDur);
+  let prevPeak = -1;
+  for (let level = 1; level <= 5; level += 1) {
+    const sens = trainer.createInertialState();
+    let peak = 0;
+    for (let i = 1; i <= 3000; i += 1) {
+      const t = i * 0.02;
+      const out = trainer.stepInertialSample(sens, 0, A * Math.sin(omega * t), 0, true, t, level);
+      peak = Math.max(peak, Math.abs(out.vDom));
+    }
+    assert.ok(peak > prevPeak, `L${level} peak ${peak.toFixed(4)} must exceed previous level ${prevPeak.toFixed(4)}`);
+    prevPeak = peak;
   }
-  const theoretical = A / omega;
-  assert.ok(peak >= 0.85 * theoretical, `Kalman peak ${peak.toFixed(4)} must reach >= 0.85x theoretical ${theoretical.toFixed(4)}`);
-  assert.ok(quietMax < 0.35, `ZUPT must not fire at mid-rep velocity peak (max quiet ${quietMax.toFixed(3)} s)`);
 
-  // Drift safety: constant small bias is absorbed by the bias state — velocity
-  // stays ~0 while b converges to the input residual.
+  // ZUPT must NOT flatten peaks during continuous reps: weak-motion L1 peak must
+  // reach >= 0.17 m/s. tau=0.30 s leaky-filter physics caps it at ~0.745x of the
+  // theoretical A/omega = 0.255; the pre-fix ZUPT clipping flattened it far more.
+
+  const weak = trainer.createInertialState();
+  let weakPeak = 0;
+  for (let i = 1; i <= 3000; i += 1) {
+    const t = i * 0.02;
+    const out = trainer.stepInertialSample(weak, 0, 0.8 * Math.sin(omega * t), 0, true, t, 1);
+    weakPeak = Math.max(weakPeak, Math.abs(out.vDom));
+  }
+  assert.ok(weakPeak >= 0.17, `weak-motion L1 peak ${weakPeak.toFixed(4)} must not be clipped by ZUPT`);
+
+  // Drift safety at L1: constant small bias is absorbed — velocity stays ~0 and
+  // b converges to the input residual.
   const drift = trainer.createInertialState();
   let driftLast = null;
   for (let i = 1; i <= 1500; i += 1) {
-    driftLast = trainer.stepInertialSample(drift, 0, 0.05, 0, true, i * 0.02);
+    driftLast = trainer.stepInertialSample(drift, 0, 0.05, 0, true, i * 0.02, 1);
   }
   assert.ok(Math.abs(driftLast.vDom) <= 0.01, `drift velocity ${driftLast.vDom} must stay ~0`);
   assert.ok(Math.abs(drift.vKal.b - 0.05) <= 0.01, `bias must converge to the residual (got ${drift.vKal.b})`);
