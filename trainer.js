@@ -308,17 +308,16 @@
   }
 
   // Pure DSP conditioning only (gravity LPF removal, Oja PCA u, 7Hz LPF aDom, jerk, rolling buf, auto-range)
-  // Sensitivity ladder: level 1 (least sensitive: tightest ZUPT gate + fastest
-  // zero-velocity anchor + shortest leak) ... level 5 (most sensitive: ZUPT off,
-  // bounded tau=3.0 s so bias drift stays finite instead of unbounded tau=Infinity).
-  // Primary knob is ZUPT Moving-Variance (MV) stationary gate + quiet duration;
-  // bounded leak tau is secondary drift protection.
+  // Sensitivity ladder: level 1 (strongest damping: tightest leak + fastest
+  // ZUPT anchor) ... level 4 (minimal damping), and level 5 (truly unfiltered
+  // pure integration of raw gravity-removed dominant-axis accel y, no leak,
+  // no ZUPT, no bias subtraction).
   const VELOCITY_SENSITIVITY_LEVELS = [
-    { tau: 0.45, zuptSec: 0.12, gateMin: 0.45, gateMax: 0.65, gateSigma: 3.0, stdGate: 0.16 },
-    { tau: 0.85, zuptSec: 0.18, gateMin: 0.38, gateMax: 0.60, gateSigma: 2.5, stdGate: 0.13 },
-    { tau: 1.50, zuptSec: 0.24, gateMin: 0.32, gateMax: 0.55, gateSigma: 2.2, stdGate: 0.10 },
-    { tau: 2.50, zuptSec: 0.30, gateMin: 0.25, gateMax: 0.45, gateSigma: 2.0, stdGate: 0.08 },
-    { tau: 3.00, zuptSec: 0.00, gateMin: 0.00, gateMax: 0.00, gateSigma: 0.0, stdGate: 0.00 },
+    { tau: 0.25,     zuptSec: 0.08, gateMin: 0.55, gateMax: 0.85, gateSigma: 3.5, stdGate: 0.22 },
+    { tau: 0.45,     zuptSec: 0.12, gateMin: 0.45, gateMax: 0.72, gateSigma: 3.0, stdGate: 0.18 },
+    { tau: 0.80,     zuptSec: 0.16, gateMin: 0.38, gateMax: 0.60, gateSigma: 2.5, stdGate: 0.15 },
+    { tau: 1.40,     zuptSec: 0.22, gateMin: 0.30, gateMax: 0.50, gateSigma: 2.2, stdGate: 0.12 },
+    { tau: Infinity, zuptSec: 0.00, gateMin: 0.00, gateMax: 0.00, gateSigma: 0.0, stdGate: 0.00 },
   ];
 
   function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec, sensitivity = 1) {
@@ -385,61 +384,73 @@
     const k = s.vKal;
     const level = VELOCITY_SENSITIVITY_LEVELS[clamp(Math.round(sensitivity) - 1, 0, VELOCITY_SENSITIVITY_LEVELS.length - 1)]
       || VELOCITY_SENSITIVITY_LEVELS[0];
-    const tauLeak = level.tau;
-    const zuptSec = level.zuptSec;
-    const decayLeak = Number.isFinite(tauLeak) ? Math.exp(-dt / tauLeak) : 1;
-    const aEff = s.aDom - k.b;
+    const isUnfiltered = !Number.isFinite(level.tau) && level.zuptSec <= 0;
 
-    // Moving-Variance (MV) sliding window (~160 ms at 50 Hz)
-    if (!Array.isArray(k.aWin)) k.aWin = [];
-    k.aWin.push(s.aDom);
-    if (k.aWin.length > 8) k.aWin.shift();
-    let meanA = 0;
-    for (let i = 0; i < k.aWin.length; i += 1) meanA += k.aWin[i];
-    meanA /= k.aWin.length;
-    let varA = 0;
-    for (let i = 0; i < k.aWin.length; i += 1) {
-      const d = k.aWin[i] - meanA;
-      varA += d * d;
-    }
-    const stdA = Math.sqrt(varA / k.aWin.length);
-
-    // --- Predict (2x2, bounded leak tau on all levels; no unbounded tau=Infinity) ---
-    k.v = (k.v + aEff * dt) * decayLeak;
-    // F = [[decayLeak, -dt*decayLeak], [0, 1]]
-    const Pv1 = decayLeak * decayLeak * k.Pv
-      - 2 * decayLeak * dt * decayLeak * k.Pvb
-      + dt * dt * decayLeak * decayLeak * k.Pb;
-    const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
-    k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
-    k.Pvb = Pvb1;
-    k.Pb = k.Pb + (0.005 * dt) * (0.005 * dt);
-
-    // --- Canonical ZUPT (MV stationary detector + bias observation + hard v=0 constraint) ---
-    if (zuptSec > 0) {
-      const magGate = Math.min(level.gateMax, Math.max(level.gateMin, level.gateSigma * s.sigmaNoise));
-      const isQuiet = k.aWin.length >= 4 && stdA < level.stdGate && Math.abs(s.aDom) < magGate;
-      k.quietDur = isQuiet ? k.quietDur + dt : 0;
-      if (k.quietDur >= zuptSec) {
-        // 1. Direct stationary accelerometer bias observation: when still, aDom = b + noise
-        const Rb = Math.pow(Math.max(0.05, s.sigmaNoise), 2);
-        const Sb = k.Pb + Rb;
-        const Kb = k.Pb / Sb;
-        k.b = clamp(k.b + Kb * (s.aDom - k.b), -0.5, 0.5);
-        k.Pb = Math.max(1e-8, (1 - Kb) * k.Pb);
-        k.Pvb = 0;
-
-        // 2. Hard ZUPT velocity constraint (Joseph-form scalar update, R_v = 1e-5)
-        const Rv = 1e-5;
-        const Sv = k.Pv + Rv;
-        const Kv = k.Pv / Sv;
-        const oneMinusKv = 1 - Kv;
-        k.v = oneMinusKv * k.v;
-        k.Pv = Math.max(1e-8, oneMinusKv * oneMinusKv * k.Pv + Kv * Kv * Rv);
-        if (Math.abs(k.v) < 1e-3) k.v = 0;
-      }
-    } else {
+    if (isUnfiltered) {
+      // True unfiltered mode: pure integration of raw gravity-removed y
+      // (bypasses 7 Hz LPF aDom, bias subtraction, leak, and ZUPT).
+      k.b = 0;
       k.quietDur = 0;
+      k.aWin = [];
+      k.v += y * dt;
+    } else {
+      const tauLeak = level.tau;
+      const zuptSec = level.zuptSec;
+      const decayLeak = Number.isFinite(tauLeak) ? Math.exp(-dt / tauLeak) : 1;
+      const aEff = s.aDom - k.b;
+
+      // Moving-Variance (MV) sliding window (~160 ms at 50 Hz)
+      if (!Array.isArray(k.aWin)) k.aWin = [];
+      k.aWin.push(s.aDom);
+      if (k.aWin.length > 8) k.aWin.shift();
+      let meanA = 0;
+      for (let i = 0; i < k.aWin.length; i += 1) meanA += k.aWin[i];
+      meanA /= k.aWin.length;
+      let varA = 0;
+      for (let i = 0; i < k.aWin.length; i += 1) {
+        const d = k.aWin[i] - meanA;
+        varA += d * d;
+      }
+      const stdA = Math.sqrt(varA / k.aWin.length);
+
+      // --- Predict (2x2) ---
+      k.v = (k.v + aEff * dt) * decayLeak;
+      // F = [[decayLeak, -dt*decayLeak], [0, 1]]
+      const Pv1 = decayLeak * decayLeak * k.Pv
+        - 2 * decayLeak * dt * decayLeak * k.Pvb
+        + dt * dt * decayLeak * decayLeak * k.Pb;
+      const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
+      k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
+      k.Pvb = Pvb1;
+      // Discrete-time bias random walk variance Q_b = sigma_bw^2 * dt (linear in dt)
+      k.Pb = k.Pb + (0.03 * 0.03) * dt;
+
+      // --- Canonical ZUPT (MV stationary detector + bias observation + hard v=0 constraint) ---
+      if (zuptSec > 0) {
+        const magGate = Math.min(level.gateMax, Math.max(level.gateMin, level.gateSigma * s.sigmaNoise));
+        const isQuiet = k.aWin.length >= 4 && stdA < level.stdGate && Math.abs(aEff) < magGate && Math.abs(s.aDom) < 1.5;
+        k.quietDur = isQuiet ? k.quietDur + dt : 0;
+        if (k.quietDur >= zuptSec) {
+          // 1. Direct stationary accelerometer bias observation: when still, aDom = b + noise
+          const Rb = Math.pow(Math.max(0.05, s.sigmaNoise), 2);
+          const Sb = k.Pb + Rb;
+          const Kb = k.Pb / Sb;
+          k.b = clamp(k.b + Kb * (s.aDom - k.b), -0.5, 0.5);
+          k.Pb = Math.max(1e-8, (1 - Kb) * k.Pb);
+          k.Pvb = 0;
+
+          // 2. Hard ZUPT velocity constraint (Joseph-form scalar update, R_v = 1e-5)
+          const Rv = 1e-5;
+          const Sv = k.Pv + Rv;
+          const Kv = k.Pv / Sv;
+          const oneMinusKv = 1 - Kv;
+          k.v = oneMinusKv * k.v;
+          k.Pv = Math.max(1e-8, oneMinusKv * oneMinusKv * k.Pv + Kv * Kv * Rv);
+          if (Math.abs(k.v) < 1e-3) k.v = 0;
+        }
+      } else {
+        k.quietDur = 0;
+      }
     }
 
     const alphaJ = dt / (0.04 + dt);
