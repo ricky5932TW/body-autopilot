@@ -309,3 +309,127 @@ test('MMC-05: glove-friendly controls, post-session summary, and consolidated âš
   assert.ok(toggleHeightMatch, '.mmc-btn-toggle-work min-height must be declared in styles.css');
   assert.ok(Number(toggleHeightMatch[1]) >= 80, `.mmc-btn-toggle-work min-height (${toggleHeightMatch[1]}px) must be >= 80px`);
 });
+
+test('MMC quick: shouldRequestMmcWakeLock gates on wanted/visible/supported/sentinel/requesting state', () => {
+  const base = {
+    wanted: true,
+    supported: true,
+    visibilityState: 'visible',
+    hasSentinel: false,
+    requesting: false,
+  };
+  assert.equal(trainer.shouldRequestMmcWakeLock(base), true);
+  assert.equal(trainer.shouldRequestMmcWakeLock({ ...base, wanted: false }), false);
+  assert.equal(trainer.shouldRequestMmcWakeLock({ ...base, supported: false }), false);
+  assert.equal(trainer.shouldRequestMmcWakeLock({ ...base, visibilityState: 'hidden' }), false);
+  assert.equal(trainer.shouldRequestMmcWakeLock({ ...base, hasSentinel: true }), false);
+  assert.equal(trainer.shouldRequestMmcWakeLock({ ...base, requesting: true }), false);
+  assert.equal(trainer.shouldRequestMmcWakeLock(), false);
+  assert.equal(trainer.shouldRequestMmcWakeLock({ wanted: true }), true);
+});
+
+test('MMC quick: startMmcWorkoutSession enters immersive and requests Wake Lock before awaiting motion permission', () => {
+  const js = fs.readFileSync(path.join(repoRoot, 'trainer.js'), 'utf8');
+  const fn = js.match(/async\s+function\s+startMmcWorkoutSession\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(fn, 'startMmcWorkoutSession must exist in trainer.js');
+  const body = fn[0];
+  const immersiveIdx = body.indexOf('setMmcImmersive(true)');
+  const awaitIdx = body.indexOf('await startMotionSensor');
+  assert.ok(immersiveIdx >= 0 && awaitIdx > immersiveIdx, 'setMmcImmersive(true) must run synchronously before awaiting startMotionSensor');
+  assert.match(body, /if\s*\(!ok\)\s*\{\s*setMmcImmersive\(false\);\s*return;/);
+});
+
+test('MMC quick: Wake Lock retries on gesture/visibility/unexpected release and falls back to silent looping video', () => {
+  const js = fs.readFileSync(path.join(repoRoot, 'trainer.js'), 'utf8');
+
+  assert.match(js, /function\s+isMmcWakeLockSupported\s*\(/);
+  assert.match(js, /function\s+setMmcWakeLockWanted\s*\(/);
+
+  const requestFn = js.match(/async\s+function\s+requestMmcWakeLock\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(requestFn, 'requestMmcWakeLock must exist in trainer.js');
+  const requestBody = requestFn[0];
+  const requestCallIdx = requestBody.indexOf("navigator.wakeLock.request('screen')");
+  const firstAwaitIdx = requestBody.indexOf('await ');
+  assert.ok(requestCallIdx >= 0 && requestCallIdx > firstAwaitIdx, 'native wakeLock.request must run synchronously before the first await');
+  assert.match(requestBody, /wakeLockRequestId/);
+  assert.match(requestBody, /startMmcNoSleepFallback\(\)/);
+  assert.match(requestBody, /scheduleMmcWakeLockRetry\(\)/);
+  assert.match(requestBody, /addEventListener\('release'/);
+
+  const immersiveFn = js.match(/function\s+setMmcImmersive\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(immersiveFn, 'setMmcImmersive must exist');
+  assert.match(immersiveFn[0], /setMmcWakeLockWanted\(true\)/);
+  assert.match(immersiveFn[0], /setMmcWakeLockWanted\(false\)/);
+
+  // Demo countdown/recording also holds Wake Lock while actively capturing.
+  const demoFn = js.match(/async\s+function\s+startMmcDemoRecording\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(demoFn, 'startMmcDemoRecording must exist');
+  const demoWantedIdx = demoFn[0].indexOf('setMmcWakeLockWanted(true)');
+  const demoPermissionIdx = demoFn[0].indexOf('await ensureMotionPermission');
+  assert.ok(demoWantedIdx >= 0 && demoPermissionIdx > demoWantedIdx, 'demo recording requests Wake Lock before awaiting permission');
+  const finishDemoFn = js.match(/function\s+finishMmcDemoRecording\s*\([^)]*\)\s*\{[\s\S]*?\n  \}/);
+  assert.ok(finishDemoFn, 'finishMmcDemoRecording must exist');
+  assert.match(finishDemoFn[0], /setMmcWakeLockWanted\(false\)/);
+
+  // Gesture + visibility retry wiring.
+  assert.match(js, /\[\s*'pointerdown'\s*,\s*'touchstart'\s*,\s*'click'\s*,\s*'keydown'\s*\]/);
+  assert.match(js, /retryMmcWakeLockOnGesture/);
+  assert.match(js, /wakeLockLastAttemptMs\s*<\s*750/);
+  assert.match(js, /addEventListener\(eventName,\s*retryMmcWakeLockOnGesture,\s*\{\s*capture:\s*true,\s*passive:\s*true\s*\}\)/);
+  const visBlock = js.match(/document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?\n    \}\);/);
+  assert.ok(visBlock, 'visibilitychange handler must exist');
+  assert.match(visBlock[0], /document\.visibilityState === 'visible'/);
+  assert.match(visBlock[0], /mmcLive\.wakeLockWanted/);
+  assert.match(visBlock[0], /requestMmcWakeLock\(\)/);
+  assert.match(visBlock[0], /stopMmcNoSleepFallback\(\)/);
+
+  // Silent looping-video fallback (only used when native Wake Lock unavailable/rejected).
+  assert.match(js, /MMC_NOSLEEP_WEBM_SRC\s*=\s*'data:video\/webm;base64,/);
+  assert.match(js, /MMC_NOSLEEP_MP4_SRC\s*=\s*'data:video\/mp4;base64,/);
+  assert.match(js, /video\.id\s*=\s*'mmc-nosleep-video'/);
+  assert.match(js, /video\.setAttribute\('playsinline',\s*''\)/);
+  assert.match(js, /video\.muted\s*=\s*true/);
+  assert.match(js, /video\.loop\s*=\s*true/);
+  assert.match(js, /video\.play\(\)/);
+  assert.match(js, /video\.pause\(\)/);
+});
+
+test('MMC quick: six-state edge glow spreads wider inward while resting_off stays dark', () => {
+  const css = fs.readFileSync(path.join(repoRoot, 'styles.css'), 'utf8');
+  const ruleFor = (state) => {
+    const m = css.match(new RegExp(`\\.mmc-edge-glow\\[data-light="${state}"\\]\\s*\\{([^}]*)\\}`));
+    assert.ok(m, `rule for ${state} must exist`);
+    return m[1];
+  };
+  const maxBlur = (text) => {
+    const values = [...text.matchAll(/inset\s+0\s+0\s+(\d+)px/g)].map((m) => Number(m[1]));
+    return values.length ? Math.max(...values) : 0;
+  };
+
+  // All thresholds are strictly above the original prototype radii
+  // (no_demo 70, recording 90, ready 76, working 110 peak, warning 140 peak, resting_dim 54).
+  assert.ok(maxBlur(ruleFor('no_demo')) >= 110);
+  assert.ok(maxBlur(ruleFor('recording')) >= 140);
+  assert.ok(maxBlur(ruleFor('ready')) >= 110);
+  assert.ok(maxBlur(ruleFor('working')) >= 70);
+  assert.ok(maxBlur(ruleFor('warning')) >= 200);
+  assert.ok(maxBlur(ruleFor('resting_dim')) >= 80);
+  assert.match(ruleFor('resting_off'), /box-shadow:\s*none/);
+
+  // Animated states keep a static box-shadow so reduced-motion still shows their glow.
+  for (const state of ['recording', 'working', 'warning']) {
+    assert.ok(maxBlur(ruleFor(state)) > 0, `${state} needs a static box-shadow fallback`);
+  }
+
+  const keyframeBlock = (name) => {
+    const start = css.indexOf(`@keyframes ${name}`);
+    assert.ok(start >= 0, `@keyframes ${name} must exist`);
+    const end = css.indexOf('\n  }', start);
+    assert.ok(end > start, `@keyframes ${name} must be closed`);
+    return css.slice(start, end);
+  };
+  assert.ok(maxBlur(keyframeBlock('pulse-record')) >= 140);
+  assert.ok(maxBlur(keyframeBlock('breathe-green')) >= 160);
+  assert.ok(maxBlur(keyframeBlock('flash-amber')) >= 200);
+  assert.ok(maxBlur(ruleFor('resting_dim')) < maxBlur(ruleFor('warning')));
+});

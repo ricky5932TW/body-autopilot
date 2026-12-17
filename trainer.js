@@ -412,6 +412,14 @@
     uiMode: 'no_demo', // 'no_demo' | 'ready' | 'countdown' | 'recording' | 'working' | 'warning' | 'resting' | 'summary'
     immersiveActive: false,
     wakeLockSentinel: null,
+    wakeLockWanted: false,
+    wakeLockRequesting: false,
+    wakeLockRequestId: 0,
+    wakeLockRetryTimer: null,
+    wakeLockAcquiredAt: 0,
+    wakeLockLastAttemptMs: 0,
+    noSleepVideo: null,
+    noSleepPlaying: false,
     countdownTimer: null,
     countdownSec: 0,
     setNum: 1,
@@ -439,43 +447,200 @@
     return mmcLive.demoPhase === 'demo_recording';
   }
 
-  async function requestMmcWakeLock() {
-    if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock?.request) {
-      return;
-    }
+  // Self-generated 16x16 1fps black silent clips (~2.7KB total) used only when
+  // native Screen Wake Lock is unavailable or rejected (e.g. Low Power Mode / older iOS).
+  const MMC_NOSLEEP_WEBM_SRC = 'data:video/webm;base64,GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAH0EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggHe7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAj0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WINFH1dX6Oey2cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JCwgRC6gRCagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WINFH1dX6Oey1nyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnWo54EAo6OBAACAEAIAnQEqEAAQAABHCIWFiJmEiAICAAwNYAD+/6tQgBxTu2uRu4+zgQC3iveBAfGCAbHwgQM=';
+  const MMC_NOSLEEP_MP4_SRC = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMNbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAjh0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAGwbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABW21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAARtzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFExhdmM2My4xLjEwMSBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFWdCwArd7ARAAAADAEAAAAMAg8SJ4AEABWjODyyAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAE4AAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAAEAAEAAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAABRzdHN6AAAAAAAAAnAAAAABAAAAFHN0Y28AAAAAAAAAAQAAAz0AAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYzLjEuMTAxAAAACGZyZWUAAAJ4bWRhdAAAAl0GBf//WdxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjUgcjMyMjMgMDQ4MGNiMCAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjUgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0wIHJlZj0xIGRlYmxvY2s9MTowOjAgYW5hbHlzZT0weDE6MHgxMTEgbWU9aGV4IHN1Ym1lPTcgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MCBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9LTIgdGhyZWFkcz0xIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MCB3ZWlnaHRwPTAga2V5aW50PTEga2V5aW50X21pbj0xIHNjZW5lY3V0PTAgaW50cmFfcmVmcmVzaD0wIHJjPWNyZiBtYnRyZWU9MCBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAAAtliIQEvJigADijgA==';
+
+  function isMmcWakeLockSupported() {
+    return typeof navigator !== 'undefined'
+      && 'wakeLock' in navigator
+      && typeof navigator.wakeLock?.request === 'function';
+  }
+
+  function getDocumentVisibilityState() {
+    return typeof document !== 'undefined' && document.visibilityState
+      ? document.visibilityState
+      : 'visible';
+  }
+
+  function shouldRequestMmcWakeLock({
+    wanted = false,
+    supported = true,
+    visibilityState = 'visible',
+    hasSentinel = false,
+    requesting = false,
+  } = {}) {
+    return Boolean(
+      wanted
+      && supported
+      && visibilityState === 'visible'
+      && !hasSentinel
+      && !requesting
+    );
+  }
+
+  function releaseWakeLockSentinel(sentinel) {
+    if (!sentinel || typeof sentinel.release !== 'function') return;
     try {
-      const sentinel = await navigator.wakeLock.request('screen');
-      if (!mmcLive.immersiveActive) {
-        try {
-          sentinel.release();
-        } catch {
-          // Ignore release error
-        }
-        return;
-      }
-      mmcLive.wakeLockSentinel = sentinel;
-      if (typeof sentinel.addEventListener === 'function') {
-        sentinel.addEventListener('release', () => {
-          if (mmcLive.wakeLockSentinel === sentinel) {
-            mmcLive.wakeLockSentinel = null;
-          }
-        });
+      const result = sentinel.release();
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {});
       }
     } catch {
-      // NotAllowedError / NotSupportedError — degrade silently without blocking workout
+      // Ignore release error
     }
   }
 
+  function ensureMmcNoSleepVideo() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (mmcLive.noSleepVideo) return mmcLive.noSleepVideo;
+    const video = document.createElement('video');
+    video.id = 'mmc-nosleep-video';
+    video.muted = true;
+    video.defaultMuted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.setAttribute('muted', '');
+    video.setAttribute('loop', '');
+    video.setAttribute('aria-hidden', 'true');
+    video.setAttribute('tabindex', '-1');
+    video.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none;z-index:0;';
+    const webmSource = document.createElement('source');
+    webmSource.src = MMC_NOSLEEP_WEBM_SRC;
+    webmSource.type = 'video/webm';
+    const mp4Source = document.createElement('source');
+    mp4Source.src = MMC_NOSLEEP_MP4_SRC;
+    mp4Source.type = 'video/mp4';
+    video.appendChild(webmSource);
+    video.appendChild(mp4Source);
+    document.body.appendChild(video);
+    mmcLive.noSleepVideo = video;
+    return video;
+  }
+
+  function startMmcNoSleepFallback() {
+    if (!mmcLive.wakeLockWanted || mmcLive.wakeLockSentinel) return;
+    if (getDocumentVisibilityState() !== 'visible') return;
+    const video = ensureMmcNoSleepVideo();
+    if (!video || !video.paused) return;
+    try {
+      const playResult = video.play();
+      if (playResult && typeof playResult.then === 'function') {
+        playResult
+          .then(() => { mmcLive.noSleepPlaying = true; })
+          .catch(() => { mmcLive.noSleepPlaying = false; });
+      } else {
+        mmcLive.noSleepPlaying = true;
+      }
+    } catch {
+      mmcLive.noSleepPlaying = false;
+    }
+  }
+
+  function stopMmcNoSleepFallback() {
+    mmcLive.noSleepPlaying = false;
+    const video = mmcLive.noSleepVideo;
+    if (!video) return;
+    try {
+      if (!video.paused) video.pause();
+    } catch {
+      // Ignore pause error
+    }
+  }
+
+  function clearMmcWakeLockRetry() {
+    if (mmcLive.wakeLockRetryTimer) {
+      clearTimeout(mmcLive.wakeLockRetryTimer);
+      mmcLive.wakeLockRetryTimer = null;
+    }
+  }
+
+  function scheduleMmcWakeLockRetry(delayMs = 600) {
+    if (mmcLive.wakeLockRetryTimer || !mmcLive.wakeLockWanted) return;
+    mmcLive.wakeLockRetryTimer = setTimeout(() => {
+      mmcLive.wakeLockRetryTimer = null;
+      if (mmcLive.wakeLockWanted) requestMmcWakeLock();
+    }, delayMs);
+  }
+
+  async function requestMmcWakeLock() {
+    if (!isMmcWakeLockSupported()) {
+      startMmcNoSleepFallback();
+      return false;
+    }
+    if (!shouldRequestMmcWakeLock({
+      wanted: mmcLive.wakeLockWanted,
+      supported: true,
+      visibilityState: getDocumentVisibilityState(),
+      hasSentinel: Boolean(mmcLive.wakeLockSentinel),
+      requesting: mmcLive.wakeLockRequesting,
+    })) {
+      return Boolean(mmcLive.wakeLockSentinel);
+    }
+    const requestId = ++mmcLive.wakeLockRequestId;
+    mmcLive.wakeLockRequesting = true;
+    mmcLive.wakeLockLastAttemptMs = Date.now();
+    let sentinel;
+    try {
+      // Called synchronously before the first await so the browser still sees
+      // the user activation from the button/gesture that started the workout.
+      sentinel = await navigator.wakeLock.request('screen');
+    } catch {
+      if (requestId === mmcLive.wakeLockRequestId) {
+        mmcLive.wakeLockRequesting = false;
+        startMmcNoSleepFallback();
+      }
+      return false;
+    }
+    if (requestId === mmcLive.wakeLockRequestId) {
+      mmcLive.wakeLockRequesting = false;
+    }
+    if (requestId !== mmcLive.wakeLockRequestId || !mmcLive.wakeLockWanted || getDocumentVisibilityState() !== 'visible') {
+      releaseWakeLockSentinel(sentinel);
+      return false;
+    }
+    mmcLive.wakeLockSentinel = sentinel;
+    mmcLive.wakeLockAcquiredAt = Date.now();
+    clearMmcWakeLockRetry();
+    stopMmcNoSleepFallback();
+    if (typeof sentinel.addEventListener === 'function') {
+      sentinel.addEventListener('release', () => {
+        if (mmcLive.wakeLockSentinel !== sentinel) return;
+        mmcLive.wakeLockSentinel = null;
+        if (requestId !== mmcLive.wakeLockRequestId || !mmcLive.wakeLockWanted) return;
+        // Platform released the lock while still wanted: start the silent-video
+        // fallback immediately and retry once the lock had been held long enough.
+        startMmcNoSleepFallback();
+        if (Date.now() - mmcLive.wakeLockAcquiredAt >= 1000) {
+          scheduleMmcWakeLockRetry();
+        }
+      });
+    }
+    return true;
+  }
+
   function releaseMmcWakeLock() {
+    clearMmcWakeLockRetry();
+    mmcLive.wakeLockRequestId += 1;
+    mmcLive.wakeLockRequesting = false;
     const sentinel = mmcLive.wakeLockSentinel;
     mmcLive.wakeLockSentinel = null;
-    if (sentinel) {
-      try {
-        sentinel.release();
-      } catch {
-        // Ignore release error
-      }
+    releaseWakeLockSentinel(sentinel);
+    stopMmcNoSleepFallback();
+  }
+
+  function setMmcWakeLockWanted(wanted) {
+    const next = Boolean(wanted);
+    mmcLive.wakeLockWanted = next;
+    if (!next) {
+      releaseMmcWakeLock();
+      return;
     }
+    requestMmcWakeLock();
   }
 
   function setMmcImmersive(active) {
@@ -485,13 +650,13 @@
       if (typeof document !== 'undefined' && document.body) {
         document.body.classList.add('mmc-immersive');
       }
-      requestMmcWakeLock();
+      setMmcWakeLockWanted(true);
     } else {
       mmcLive.immersiveActive = false;
       if (typeof document !== 'undefined' && document.body) {
         document.body.classList.remove('mmc-immersive');
       }
-      releaseMmcWakeLock();
+      setMmcWakeLockWanted(false);
     }
   }
 
@@ -1593,8 +1758,12 @@
 
   async function startMmcDemoRecording() {
     cancelMmcDemoCountdown();
+    setMmcWakeLockWanted(true);
     const permitted = await ensureMotionPermission();
-    if (!permitted) return;
+    if (!permitted) {
+      setMmcWakeLockWanted(false);
+      return;
+    }
 
     mmcLive.countdownSec = 3;
     setMmcLightMode('countdown');
@@ -1619,6 +1788,7 @@
       if (!ok) {
         mmcLive.demoPhase = 'idle';
         setMmcLightMode(getCurrentExerciseMmcTemplate() ? 'ready' : 'no_demo');
+        setMmcWakeLockWanted(false);
         return;
       }
       updateTemplateStatusUi();
@@ -1627,6 +1797,7 @@
 
   function finishMmcDemoRecording() {
     stopMotionTracking();
+    setMmcWakeLockWanted(false);
 
     if (!window.SignalTemplate) {
       mmcLive.demoPhase = 'idle';
@@ -1674,9 +1845,14 @@
     mmcLive.lastRepDisplayed = 0;
     mmcLive.sessionStats = { sets: 0, reps: 0, activeTutSec: 0 };
 
-    const ok = await startMotionSensor();
-    if (!ok) return;
+    // Enter immersive mode + request Wake Lock synchronously while the click's
+    // transient user activation is still valid (iOS consumes it in the permission await).
     setMmcImmersive(true);
+    const ok = await startMotionSensor();
+    if (!ok) {
+      setMmcImmersive(false);
+      return;
+    }
     setMmcLightMode('working');
   }
 
@@ -2497,6 +2673,7 @@
     document.getElementById('mmc-btn-demo')?.addEventListener('click', () => {
       if (mmcLive.countdownTimer) {
         cancelMmcDemoCountdown();
+        if (!mmcLive.immersiveActive) setMmcWakeLockWanted(false);
       } else if (isMmcDemoMode()) {
         finishMmcDemoRecording();
       } else {
@@ -2733,9 +2910,21 @@
       }
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && mmcLive.immersiveActive) {
-        requestMmcWakeLock();
+      if (document.visibilityState === 'visible') {
+        if (mmcLive.wakeLockWanted) requestMmcWakeLock();
+        return;
       }
+      clearMmcWakeLockRetry();
+      stopMmcNoSleepFallback();
+    });
+    const retryMmcWakeLockOnGesture = () => {
+      if (!mmcLive.wakeLockWanted || mmcLive.wakeLockSentinel) return;
+      if (Date.now() - mmcLive.wakeLockLastAttemptMs < 750) return;
+      startMmcNoSleepFallback();
+      requestMmcWakeLock();
+    };
+    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((eventName) => {
+      document.addEventListener(eventName, retryMmcWakeLockOnGesture, { capture: true, passive: true });
     });
     window.addEventListener('body-autopilot:tab-changed', (ev) => {
       if (ev.detail?.tab !== 'train') {
@@ -2775,6 +2964,7 @@
       evaluateWarningLight,
       resolveMmcLightState,
       shouldAutoSaveMmcSet,
+      shouldRequestMmcWakeLock,
       getMmcTemplateForExercise,
       getCurrentExerciseMmcTemplate,
       saveCurrentExerciseMmcTemplate,
