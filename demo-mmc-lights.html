@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>肌肉念動 MMC — 磁吸極簡燈效 Demo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Noto+Sans+TC:wght@400;500;700;900&family=Space+Grotesk:wght@600;700&display=swap">
+  <style>
+    :root {
+      --bg-outer: #05070A;
+      --bg-phone: #0B0F14;
+      --surface: #141B24;
+      --surface-2: #1C2532;
+      --border: rgba(255, 255, 255, 0.09);
+      --ink: #F8FAFC;
+      --ink-dim: #94A3B8;
+      --ink-muted: #64748B;
+
+      --red: #EF4444;
+      --purple: #A855F7;
+      --green: #22C58B;
+      --amber: #FBBF24;
+      --amber-deep: #F59E0B;
+      --blue: #3B82F6;
+
+      --font-display: "Space Grotesk", "Noto Sans TC", system-ui, sans-serif;
+      --font-sans: "Noto Sans TC", "PingFang TC", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: var(--bg-outer);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 20px;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+
+    /* ================= Phone Viewport ================= */
+    .phone-frame {
+      position: relative;
+      width: 100%;
+      max-width: 396px;
+      height: 780px;
+      max-height: calc(100dvh - 40px);
+      background: var(--bg-phone);
+      border-radius: 42px;
+      overflow: hidden;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      isolation: isolate;
+      user-select: none;
+    }
+
+    /* ================= Ambient Edge Light Layer ================= */
+    .edge-glow {
+      position: absolute;
+      inset: 0;
+      border-radius: 42px;
+      pointer-events: none;
+      z-index: 10;
+      transition: box-shadow 220ms ease, opacity 220ms ease, border-color 220ms ease;
+      border: 4px solid transparent;
+    }
+
+    /* 1. 紅燈長亮：還沒錄示範 */
+    .phone-frame[data-light="no_demo"] .edge-glow {
+      border-color: rgba(239, 68, 68, 0.85);
+      box-shadow:
+        inset 0 0 26px rgba(239, 68, 68, 0.65),
+        inset 0 0 70px rgba(239, 68, 68, 0.28);
+    }
+
+    /* 2. 紅白慢閃：錄示範中 */
+    .phone-frame[data-light="recording"] .edge-glow {
+      border-color: rgba(248, 113, 113, 0.9);
+      animation: pulse-record 1.3s ease-in-out infinite;
+    }
+    @keyframes pulse-record {
+      0%, 100% {
+        border-color: rgba(239, 68, 68, 0.95);
+        box-shadow:
+          inset 0 0 34px rgba(239, 68, 68, 0.78),
+          inset 0 0 90px rgba(239, 68, 68, 0.32);
+      }
+      50% {
+        border-color: rgba(255, 255, 255, 0.75);
+        box-shadow:
+          inset 0 0 22px rgba(255, 255, 255, 0.42),
+          inset 0 0 60px rgba(239, 68, 68, 0.16);
+      }
+    }
+
+    /* 3. 紫燈長亮：Ready */
+    .phone-frame[data-light="ready"] .edge-glow {
+      border-color: rgba(168, 85, 247, 0.9);
+      box-shadow:
+        inset 0 0 28px rgba(168, 85, 247, 0.65),
+        inset 0 0 76px rgba(168, 85, 247, 0.28);
+    }
+
+    /* 4. 綠燈緩閃：作組中 */
+    .phone-frame[data-light="working"] .edge-glow {
+      border-color: rgba(34, 197, 139, 0.85);
+      animation: breathe-green 2.8s ease-in-out infinite;
+    }
+    @keyframes breathe-green {
+      0%, 100% {
+        border-color: rgba(34, 197, 139, 0.45);
+        box-shadow:
+          inset 0 0 18px rgba(34, 197, 139, 0.35),
+          inset 0 0 46px rgba(34, 197, 139, 0.12);
+      }
+      50% {
+        border-color: rgba(34, 197, 139, 1);
+        box-shadow:
+          inset 0 0 42px rgba(34, 197, 139, 0.88),
+          inset 0 0 110px rgba(34, 197, 139, 0.36);
+      }
+    }
+
+    /* 5. 暖黃色快閃：加速度超標（提醒慢一點） */
+    .phone-frame[data-light="warning"] .edge-glow {
+      animation: flash-amber 0.28s steps(2, start) infinite;
+    }
+    @keyframes flash-amber {
+      0% {
+        border-color: rgba(251, 191, 36, 1);
+        box-shadow:
+          inset 0 0 56px rgba(251, 191, 36, 1),
+          inset 0 0 140px rgba(245, 158, 11, 0.62);
+      }
+      100% {
+        border-color: rgba(245, 158, 11, 0.18);
+        box-shadow:
+          inset 0 0 12px rgba(245, 158, 11, 0.16),
+          inset 0 0 28px rgba(245, 158, 11, 0.05);
+      }
+    }
+
+    /* 6a. 休息：暗藍微光 */
+    .phone-frame[data-light="resting_dim"] .edge-glow {
+      border-color: rgba(59, 130, 246, 0.36);
+      box-shadow:
+        inset 0 0 22px rgba(59, 130, 246, 0.28),
+        inset 0 0 54px rgba(59, 130, 246, 0.1);
+    }
+
+    /* 6b. 休息：熄燈 */
+    .phone-frame[data-light="resting_off"] .edge-glow {
+      border-color: rgba(255, 255, 255, 0.04);
+      box-shadow: none;
+    }
+
+    /* ================= Screen Layout ================= */
+    .screen-inner {
+      position: relative;
+      z-index: 2;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 26px 24px 30px;
+    }
+
+    .top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .exercise-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border);
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--ink-muted);
+    }
+    .phone-frame[data-light="no_demo"] .status-dot { background: var(--red); box-shadow: 0 0 8px var(--red); }
+    .phone-frame[data-light="recording"] .status-dot { background: var(--red); }
+    .phone-frame[data-light="ready"] .status-dot { background: var(--purple); box-shadow: 0 0 8px var(--purple); }
+    .phone-frame[data-light="working"] .status-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .phone-frame[data-light="warning"] .status-dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+    .phone-frame[data-light="resting_dim"] .status-dot { background: var(--blue); }
+    .phone-frame[data-light="resting_off"] .status-dot { background: var(--ink-muted); }
+
+    .icon-btn {
+      width: 42px;
+      height: 42px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--ink-dim);
+      font-size: 1.05rem;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--ink); }
+
+    /* Center Stage */
+    .center-stage {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 10px;
+    }
+
+    .stage-meta {
+      font-size: 0.9rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-dim);
+    }
+    .phone-frame[data-light="warning"] .stage-meta {
+      color: var(--amber);
+    }
+    .phone-frame[data-light="no_demo"] .stage-meta {
+      color: #FCA5A5;
+    }
+    .phone-frame[data-light="ready"] .stage-meta {
+      color: #D8B4FE;
+    }
+    .phone-frame[data-light="working"] .stage-meta {
+      color: #6EE7B7;
+    }
+
+    .rep-hero {
+      font-family: var(--font-display);
+      font-size: 8.5rem;
+      font-weight: 700;
+      line-height: 0.95;
+      letter-spacing: -0.05em;
+      color: #FFFFFF;
+      margin: 4px 0;
+      transition: transform 120ms ease, color 140ms ease;
+    }
+    .rep-hero.bump { transform: scale(1.08); }
+    .phone-frame[data-light="warning"] .rep-hero { color: #FEF08A; }
+    .phone-frame[data-light="resting_dim"] .rep-hero,
+    .phone-frame[data-light="resting_off"] .rep-hero { color: var(--ink-dim); }
+
+    .standby-badge {
+      font-size: 1.65rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin: 8px 0 4px;
+    }
+
+    .stage-sub {
+      font-size: 0.88rem;
+      color: var(--ink-dim);
+      max-width: 260px;
+      line-height: 1.45;
+      min-height: 2.6em;
+    }
+
+    /* Subtle live accel bar (only during active workout) */
+    .accel-meter-wrap {
+      width: 210px;
+      margin-top: 12px;
+      opacity: 0.85;
+    }
+    .accel-meter-track {
+      position: relative;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: visible;
+    }
+    .accel-meter-fill {
+      height: 100%;
+      width: 20%;
+      border-radius: 999px;
+      background: var(--green);
+      transition: width 90ms linear, background-color 120ms ease;
+    }
+    .accel-meter-fill.over { background: var(--amber); }
+    .accel-thresh-mark {
+      position: absolute;
+      top: -4px;
+      bottom: -4px;
+      width: 2px;
+      background: var(--amber);
+      border-radius: 2px;
+    }
+    .accel-meter-caption {
+      margin-top: 6px;
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--ink-muted);
+    }
+
+    /* ================= Glove-Friendly Bottom Controls ================= */
+    .controls-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .glove-btn {
+      width: 100%;
+      border: none;
+      border-radius: 22px;
+      font-family: var(--font-sans);
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 100ms ease, background-color 160ms ease, opacity 160ms ease;
+    }
+    .glove-btn:active { transform: scale(0.975); }
+
+    /* Standby dual buttons */
+    .btn-standby-demo {
+      min-height: 76px;
+      font-size: 1.2rem;
+      background: var(--surface-2);
+      color: var(--ink);
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+    }
+    .phone-frame[data-light="no_demo"] .btn-standby-demo {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.65);
+      color: #FECACA;
+    }
+    .phone-frame[data-light="recording"] .btn-standby-demo {
+      background: var(--red);
+      color: #FFFFFF;
+    }
+
+    .btn-standby-start {
+      min-height: 84px;
+      font-size: 1.35rem;
+      background: var(--purple);
+      color: #FFFFFF;
+      box-shadow: 0 10px 26px rgba(168, 85, 247, 0.35);
+    }
+    .btn-standby-start:disabled {
+      opacity: 0.3;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* Active giant toggle + end button */
+    .btn-toggle-work {
+      min-height: 92px;
+      font-size: 1.45rem;
+      background: #14362B;
+      color: #6EE7B7;
+      border: 2px solid rgba(34, 197, 139, 0.5);
+    }
+    .btn-toggle-work.is-resting {
+      background: #172A45;
+      color: #93C5FD;
+      border-color: rgba(59, 130, 246, 0.55);
+    }
+
+    .btn-end-hold {
+      min-height: 58px;
+      font-size: 1rem;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--ink-dim);
+      border: 1px solid var(--border);
+    }
+    .btn-end-hold .hold-fill {
+      position: absolute;
+      inset: 0;
+      width: 0%;
+      background: rgba(239, 68, 68, 0.35);
+      pointer-events: none;
+      transition: none;
+    }
+    .btn-end-hold span { position: relative; z-index: 1; }
+
+    /* ================= Technical Drawer (Hidden Details) ================= */
+    .tech-drawer {
+      position: absolute;
+      inset: auto 0 0 0;
+      max-height: 72%;
+      background: #111720;
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 26px 26px 0 0;
+      padding: 18px 20px 26px;
+      z-index: 25;
+      transform: translateY(104%);
+      transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      overflow-y: auto;
+      box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.65);
+    }
+    .tech-drawer.is-open { transform: translateY(0); }
+
+    .drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .drawer-head h3 { margin: 0; font-size: 0.98rem; }
+    .drawer-close {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font: inherit;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+
+    .drawer-group {
+      padding: 12px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .drawer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      margin-bottom: 8px;
+    }
+    .drawer-row strong { font-family: var(--font-mono); color: var(--amber); }
+    .drawer-hint { margin: 6px 0 0; font-size: 0.72rem; color: var(--ink-muted); line-height: 1.4; }
+
+    .seg-pills {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .seg-pill {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink-dim);
+      border-radius: 10px;
+      padding: 8px;
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-pill.is-active {
+      background: rgba(59, 130, 246, 0.2);
+      border-color: var(--blue);
+      color: #BFDBFE;
+    }
+
+    /* ================= External Demo Simulator Panel ================= */
+    .demo-panel {
+      width: 100%;
+      max-width: 360px;
+      background: #10161F;
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .demo-panel h2 {
+      margin: 0;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
+    }
+    .demo-panel p {
+      margin: 4px 0 0;
+      font-size: 0.78rem;
+      color: var(--ink-dim);
+      line-height: 1.5;
+    }
+
+    .state-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .sim-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 12px;
+      padding: 10px 10px;
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .sim-btn:hover { background: var(--surface-2); border-color: rgba(255,255,255,0.22); }
+    .sim-btn.is-active { border-color: rgba(255,255,255,0.55); background: var(--surface-2); }
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .slider-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+    }
+    .slider-box label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      margin-bottom: 6px;
+      color: var(--ink-dim);
+    }
+    .slider-box label strong { font-family: var(--font-mono); color: var(--ink); }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--amber);
+      cursor: pointer;
+    }
+
+    .action-row {
+      display: flex;
+      gap: 8px;
+    }
+    .action-row .sim-btn {
+      flex: 1;
+      justify-content: center;
+    }
+    .sim-btn-amber {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.5);
+      color: #FDE68A;
+    }
+    .sim-btn-green {
+      background: rgba(34, 197, 139, 0.16);
+      border-color: rgba(34, 197, 139, 0.5);
+      color: #A7F3D0;
+    }
+
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Phone Prototype -->
+  <main class="phone-frame" id="phone" data-light="no_demo">
+    <div class="edge-glow" aria-hidden="true"></div>
+
+    <div class="screen-inner">
+      <!-- Top minimal bar -->
+      <header class="top-row">
+        <div class="exercise-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="top-status-text">未錄示範 · 啞鈴二頭彎舉</span>
+        </div>
+        <button type="button" class="icon-btn" id="open-drawer-btn" aria-label="開啟設定與技術資訊">⚙️</button>
+      </header>
+
+      <!-- Center: Standby vs Active -->
+      <section class="center-stage" id="standby-stage">
+        <div class="stage-meta" id="standby-meta">RED SOLID</div>
+        <div class="standby-badge" id="standby-title">尚未錄製示範</div>
+        <p class="stage-sub" id="standby-sub">請先點下方「錄示範」做 2–5 下標準動作，完成後會轉紫燈 Ready。</p>
+      </section>
+
+      <section class="center-stage" id="active-stage" hidden>
+        <div class="stage-meta tabular-nums" id="active-meta">第 1 組 · 作組中</div>
+        <div class="rep-hero tabular-nums" id="rep-count">0</div>
+        <p class="stage-sub" id="active-sub">專心完成動作；邊框轉為暖黃色快閃時，請放慢速度。</p>
+
+        <div class="accel-meter-wrap" id="accel-meter-wrap">
+          <div class="accel-meter-track">
+            <div class="accel-meter-fill" id="accel-fill"></div>
+            <div class="accel-thresh-mark" id="accel-thresh-mark"></div>
+          </div>
+          <div class="accel-meter-caption tabular-nums">
+            <span id="accel-live-val">即時 1.4 m/s²</span>
+            <span id="accel-thresh-val">門檻 3.5 m/s²</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Glove-Friendly Controls -->
+      <footer class="controls-stack" id="standby-controls">
+        <button type="button" class="glove-btn btn-standby-demo" id="btn-demo">錄示範</button>
+        <button type="button" class="glove-btn btn-standby-start" id="btn-open" disabled>開啟訓練</button>
+      </footer>
+
+      <footer class="controls-stack" id="active-controls" hidden>
+        <button type="button" class="glove-btn btn-toggle-work" id="btn-toggle-work">切換休息（結算本組）</button>
+        <button type="button" class="glove-btn btn-end-hold" id="btn-end">
+          <div class="hold-fill" id="end-hold-fill"></div>
+          <span id="end-btn-label">長按 1 秒結束本次訓練</span>
+        </button>
+      </footer>
+    </div>
+
+    <!-- Hidden Technical & Settings Drawer -->
+    <aside class="tech-drawer" id="tech-drawer" aria-label="技術設定與明細抽屜">
+      <div class="drawer-head">
+        <h3>⚙️ 門檻與技術抽屜</h3>
+        <button type="button" class="drawer-close" id="close-drawer-btn">完成</button>
+      </div>
+
+      <div class="drawer-group">
+        <div class="drawer-row">
+          <span>暖黃色快閃門檻（提醒慢一點）</span>
+          <strong id="drawer-thresh-val">3.5 m/s²</strong>
+        </div>
+        <input type="range" id="drawer-thresh-slider" min="1.5" max="8.0" step="0.1" value="3.5">
+        <p class="drawer-hint">即時加速度超過此固定門檻時，邊框會以暖黃色快閃提醒；低於門檻時恢復綠燈緩閃。</p>
+      </div>
+
+      <div class="drawer-group">
+        <div class="drawer-row">
+          <span>休息時邊框燈效</span>
+        </div>
+        <div class="seg-pills">
+          <button type="button" class="seg-pill is-active" data-rest-style="resting_dim">暗藍微光</button>
+          <button type="button" class="seg-pill" data-rest-style="resting_off">完全熄燈</button>
+        </div>
+      </div>
+
+      <div class="drawer-group">
+        <div class="drawer-row">
+          <span>技術波形 / 示波器 / 單下明細</span>
+          <strong style="color: var(--ink-dim);">已收納</strong>
+        </div>
+        <p class="drawer-hint">原本的模板走廊圖、即時波形、示波器觸發、TUT 與單下生物力學明細皆收納於此抽屜，訓練主畫面只保留計次與動作提醒。</p>
+      </div>
+    </aside>
+  </main>
+
+  <!-- External Demo Playground -->
+  <aside class="demo-panel">
+    <div>
+      <h2>燈效與互動測試台</h2>
+      <p>直接點下方按鈕預覽不同燈效，或操作左側手機畫面體驗戴手套盲操流程（純視覺、完全靜音）。</p>
+    </div>
+
+    <div class="state-grid">
+      <button type="button" class="sim-btn is-active" data-sim-state="no_demo">
+        <span class="swatch" style="background:#EF4444"></span>紅燈長亮（未錄）
+      </button>
+      <button type="button" class="sim-btn" data-sim-state="recording">
+        <span class="swatch" style="background:linear-gradient(135deg,#EF4444,#FFF)"></span>紅白慢閃（錄示範）
+      </button>
+      <button type="button" class="sim-btn" data-sim-state="ready">
+        <span class="swatch" style="background:#A855F7"></span>紫燈長亮（Ready）
+      </button>
+      <button type="button" class="sim-btn" data-sim-state="working">
+        <span class="swatch" style="background:#22C58B"></span>綠燈緩閃（作組）
+      </button>
+      <button type="button" class="sim-btn" data-sim-state="warning">
+        <span class="swatch" style="background:#FBBF24"></span>暖黃快閃（太快）
+      </button>
+      <button type="button" class="sim-btn" data-sim-state="resting">
+        <span class="swatch" style="background:#3B82F6"></span>休息狀態（暗藍/熄）
+      </button>
+    </div>
+
+    <div class="slider-box">
+      <label>
+        <span>模擬即時加速度</span>
+        <strong id="sim-accel-val">1.6 m/s²</strong>
+      </label>
+      <input type="range" id="sim-accel-slider" min="0.0" max="8.0" step="0.1" value="1.6">
+
+      <label style="margin-top:10px;">
+        <span>可調警示門檻</span>
+        <strong id="sim-thresh-val" style="color:#FBBF24">3.5 m/s²</strong>
+      </label>
+      <input type="range" id="sim-thresh-slider" min="1.5" max="8.0" step="0.1" value="3.5">
+    </div>
+
+    <div class="action-row">
+      <button type="button" class="sim-btn sim-btn-green" id="sim-add-rep">模擬 +1 下</button>
+      <button type="button" class="sim-btn sim-btn-amber" id="sim-spike">點一下：模擬太快（1.6s）</button>
+    </div>
+  </aside>
+
+  <script>
+    (() => {
+      const state = {
+        mode: 'no_demo', // no_demo | recording | ready | working | warning | resting
+        hasDemo: false,
+        restStyle: 'resting_dim', // resting_dim | resting_off
+        setNum: 1,
+        reps: 0,
+        accel: 1.6,
+        threshold: 3.5,
+        spikeTimer: null,
+      };
+
+      const phone = document.getElementById('phone');
+      const topStatusText = document.getElementById('top-status-text');
+      const standbyStage = document.getElementById('standby-stage');
+      const activeStage = document.getElementById('active-stage');
+      const standbyControls = document.getElementById('standby-controls');
+      const activeControls = document.getElementById('active-controls');
+
+      const standbyMeta = document.getElementById('standby-meta');
+      const standbyTitle = document.getElementById('standby-title');
+      const standbySub = document.getElementById('standby-sub');
+      const btnDemo = document.getElementById('btn-demo');
+      const btnOpen = document.getElementById('btn-open');
+
+      const activeMeta = document.getElementById('active-meta');
+      const repCountEl = document.getElementById('rep-count');
+      const activeSub = document.getElementById('active-sub');
+      const btnToggleWork = document.getElementById('btn-toggle-work');
+      const accelMeterWrap = document.getElementById('accel-meter-wrap');
+      const accelFill = document.getElementById('accel-fill');
+      const accelThreshMark = document.getElementById('accel-thresh-mark');
+      const accelLiveVal = document.getElementById('accel-live-val');
+      const accelThreshVal = document.getElementById('accel-thresh-val');
+
+      const techDrawer = document.getElementById('tech-drawer');
+      const drawerThreshSlider = document.getElementById('drawer-thresh-slider');
+      const drawerThreshVal = document.getElementById('drawer-thresh-val');
+      const simAccelSlider = document.getElementById('sim-accel-slider');
+      const simAccelVal = document.getElementById('sim-accel-val');
+      const simThreshSlider = document.getElementById('sim-thresh-slider');
+      const simThreshVal = document.getElementById('sim-thresh-val');
+
+      function render() {
+        const isActiveScreen = state.mode === 'working' || state.mode === 'warning' || state.mode === 'resting';
+        const lightAttr = state.mode === 'resting' ? state.restStyle : state.mode;
+        phone.dataset.light = lightAttr;
+
+        standbyStage.hidden = isActiveScreen;
+        standbyControls.hidden = isActiveScreen;
+        activeStage.hidden = !isActiveScreen;
+        activeControls.hidden = !isActiveScreen;
+
+        // Sync external sim buttons
+        document.querySelectorAll('[data-sim-state]').forEach((btn) => {
+          btn.classList.toggle('is-active', btn.dataset.simState === state.mode);
+        });
+
+        // Sync sliders
+        drawerThreshSlider.value = state.threshold.toFixed(1);
+        simThreshSlider.value = state.threshold.toFixed(1);
+        drawerThreshVal.textContent = `${state.threshold.toFixed(1)} m/s²`;
+        simThreshVal.textContent = `${state.threshold.toFixed(1)} m/s²`;
+        simAccelSlider.value = state.accel.toFixed(1);
+        simAccelVal.textContent = `${state.accel.toFixed(1)} m/s²`;
+
+        // Accel bar
+        const maxScale = 8.0;
+        const fillPct = Math.min(100, (state.accel / maxScale) * 100);
+        const threshPct = Math.min(100, (state.threshold / maxScale) * 100);
+        accelFill.style.width = `${fillPct.toFixed(1)}%`;
+        accelFill.classList.toggle('over', state.accel >= state.threshold);
+        accelThreshMark.style.left = `${threshPct.toFixed(1)}%`;
+        accelLiveVal.textContent = `即時 ${state.accel.toFixed(1)} m/s²`;
+        accelThreshVal.textContent = `門檻 ${state.threshold.toFixed(1)} m/s²`;
+
+        if (!isActiveScreen) {
+          btnOpen.disabled = !state.hasDemo && state.mode !== 'ready';
+          if (state.mode === 'no_demo') {
+            topStatusText.textContent = '未錄示範 · 啞鈴二頭彎舉';
+            standbyMeta.textContent = '紅燈長亮 · 未就緒';
+            standbyTitle.textContent = '尚未錄製示範';
+            standbySub.textContent = '請先點「錄示範」做 2–5 下標準動作，完成後會轉紫燈 Ready。';
+            btnDemo.textContent = '錄示範';
+          } else if (state.mode === 'recording') {
+            topStatusText.textContent = '錄示範中 · 啞鈴二頭彎舉';
+            standbyMeta.textContent = '紅白慢閃 · 擷取基準';
+            standbyTitle.textContent = '正在錄製示範…';
+            standbySub.textContent = '請完成 2–5 下標準控制動作，結束後再按一次完成。';
+            btnDemo.textContent = '完成示範';
+          } else {
+            topStatusText.textContent = 'Ready · 啞鈴二頭彎舉';
+            standbyMeta.textContent = '紫燈長亮 · READY';
+            standbyTitle.textContent = '示範已就緒';
+            standbySub.textContent = '將手機磁吸在器械上，戴手套直接按下方「開啟訓練」。';
+            btnDemo.textContent = '重錄示範';
+          }
+        } else {
+          repCountEl.textContent = String(state.reps);
+          accelMeterWrap.hidden = state.mode === 'resting';
+          if (state.mode === 'working') {
+            topStatusText.textContent = `作組中 · 第 ${state.setNum} 組`;
+            activeMeta.textContent = `第 ${state.setNum} 組 · 進行中`;
+            activeSub.textContent = '專心完成動作；邊框轉為暖黃色快閃時，請放慢速度。';
+            btnToggleWork.textContent = '切換休息（結算本組）';
+            btnToggleWork.classList.remove('is-resting');
+          } else if (state.mode === 'warning') {
+            topStatusText.textContent = `動作太快 · 第 ${state.setNum} 組`;
+            activeMeta.textContent = '暖黃色快閃 · 慢一點';
+            activeSub.textContent = `加速度 ${state.accel.toFixed(1)} ≥ 門檻 ${state.threshold.toFixed(1)} m/s²，放慢控制`;
+            btnToggleWork.textContent = '切換休息（結算本組）';
+            btnToggleWork.classList.remove('is-resting');
+          } else {
+            topStatusText.textContent = `休息中 · 已完成 ${state.setNum} 組`;
+            activeMeta.textContent = state.restStyle === 'resting_dim' ? '暗藍微光 · 組間休息' : '熄燈 · 組間休息';
+            activeSub.textContent = '已暫停感測與計次，準備好直接按大按鈕開下一組';
+            btnToggleWork.textContent = `開始第 ${state.setNum + 1} 組`;
+            btnToggleWork.classList.add('is-resting');
+          }
+        }
+      }
+
+      function setMode(nextMode) {
+        clearTimeout(state.spikeTimer);
+        if (nextMode === 'ready' || nextMode === 'working' || nextMode === 'warning' || nextMode === 'resting') {
+          state.hasDemo = true;
+        }
+        if (nextMode === 'no_demo') {
+          state.hasDemo = false;
+        }
+        if (nextMode === 'warning' && state.accel < state.threshold) {
+          state.accel = Math.min(8.0, Number((state.threshold + 1.3).toFixed(1)));
+        }
+        if (nextMode === 'working' && state.accel >= state.threshold) {
+          state.accel = Math.max(0.5, Number((state.threshold - 1.2).toFixed(1)));
+        }
+        state.mode = nextMode;
+        render();
+      }
+
+      // Standby buttons
+      btnDemo.addEventListener('click', () => {
+        if (state.mode === 'recording') {
+          state.hasDemo = true;
+          setMode('ready');
+        } else {
+          setMode('recording');
+        }
+      });
+
+      btnOpen.addEventListener('click', () => {
+        state.setNum = 1;
+        state.reps = 0;
+        setMode('working');
+      });
+
+      // Active toggle work <-> rest
+      btnToggleWork.addEventListener('click', () => {
+        if (state.mode === 'resting') {
+          state.setNum += 1;
+          state.reps = 0;
+          setMode('working');
+        } else {
+          setMode('resting');
+        }
+      });
+
+      // Long-press 1s to end session (anti-accidental glove tap)
+      const btnEnd = document.getElementById('btn-end');
+      const endHoldFill = document.getElementById('end-hold-fill');
+      let holdRaf = null;
+      let holdStart = 0;
+      const HOLD_MS = 950;
+
+      function cancelHold() {
+        if (holdRaf) cancelAnimationFrame(holdRaf);
+        holdRaf = null;
+        endHoldFill.style.width = '0%';
+      }
+
+      function startHold(e) {
+        e.preventDefault();
+        holdStart = performance.now();
+        const tick = (now) => {
+          const pct = Math.min(100, ((now - holdStart) / HOLD_MS) * 100);
+          endHoldFill.style.width = `${pct}%`;
+          if (pct >= 100) {
+            cancelHold();
+            setMode('ready');
+            return;
+          }
+          holdRaf = requestAnimationFrame(tick);
+        };
+        holdRaf = requestAnimationFrame(tick);
+      }
+
+      btnEnd.addEventListener('pointerdown', startHold);
+      btnEnd.addEventListener('pointerup', cancelHold);
+      btnEnd.addEventListener('pointerleave', cancelHold);
+      btnEnd.addEventListener('pointercancel', cancelHold);
+
+      // Drawer toggle
+      document.getElementById('open-drawer-btn').addEventListener('click', () => {
+        techDrawer.classList.add('is-open');
+      });
+      document.getElementById('close-drawer-btn').addEventListener('click', () => {
+        techDrawer.classList.remove('is-open');
+      });
+
+      // Rest style pills
+      document.querySelectorAll('[data-rest-style]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.restStyle = btn.dataset.restStyle;
+          document.querySelectorAll('[data-rest-style]').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+          });
+          render();
+        });
+      });
+
+      // Threshold sync
+      function updateThreshold(val) {
+        state.threshold = Number(val);
+        if (state.mode === 'working' || state.mode === 'warning') {
+          state.mode = state.accel >= state.threshold ? 'warning' : 'working';
+        }
+        render();
+      }
+      drawerThreshSlider.addEventListener('input', (e) => updateThreshold(e.target.value));
+      simThreshSlider.addEventListener('input', (e) => updateThreshold(e.target.value));
+
+      // Sim accel slider
+      simAccelSlider.addEventListener('input', (e) => {
+        state.accel = Number(e.target.value);
+        if (state.mode === 'working' || state.mode === 'warning') {
+          state.mode = state.accel >= state.threshold ? 'warning' : 'working';
+        }
+        render();
+      });
+
+      // External state switcher
+      document.querySelectorAll('[data-sim-state]').forEach((btn) => {
+        btn.addEventListener('click', () => setMode(btn.dataset.simState));
+      });
+
+      // Sim +1 rep
+      document.getElementById('sim-add-rep').addEventListener('click', () => {
+        if (state.mode !== 'working' && state.mode !== 'warning') {
+          setMode('working');
+        }
+        state.reps += 1;
+        render();
+        repCountEl.classList.remove('bump');
+        void repCountEl.offsetWidth;
+        repCountEl.classList.add('bump');
+        setTimeout(() => repCountEl.classList.remove('bump'), 140);
+      });
+
+      // Sim accel spike (1.6s warm yellow flash then back to green breathing)
+      document.getElementById('sim-spike').addEventListener('click', () => {
+        state.hasDemo = true;
+        state.accel = Math.min(8.0, Number((state.threshold + 1.4).toFixed(1)));
+        state.mode = 'warning';
+        render();
+        clearTimeout(state.spikeTimer);
+        state.spikeTimer = setTimeout(() => {
+          state.accel = Math.max(0.8, Number((state.threshold - 1.4).toFixed(1)));
+          state.mode = 'working';
+          render();
+        }, 1600);
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

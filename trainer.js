@@ -839,8 +839,8 @@
 
     if (mode === 'working') {
       if (topStatusText) topStatusText.textContent = `作組中 · 第 ${mmcLive.setNum} 組 · ${exerciseName}`;
-      if (activeMeta) activeMeta.textContent = `第 ${mmcLive.setNum} 組 · 綠燈呼吸`;
-      if (activeSub) activeSub.textContent = '加速度穩定，持續維持肌肉張力';
+      if (activeMeta) activeMeta.textContent = `第 ${mmcLive.setNum} 組 · 進行中`;
+      if (activeSub) activeSub.textContent = '專心完成動作；邊框轉為暖黃色快閃時，請放慢速度。';
       if (btnToggleWork) {
         btnToggleWork.textContent = '切換休息（結算本組）';
         btnToggleWork.classList.remove('is-resting');
