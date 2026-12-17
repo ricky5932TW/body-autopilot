@@ -13,7 +13,7 @@
     maxExceedPct: 20,
     maxLogJerk: 0.45,
     phaseOrder: 'con_first',
-    accelThreshold: 3.5,
+    velocityThreshold: 0.7,
     restLightStyle: 'resting_dim',
   });
 
@@ -136,14 +136,16 @@
     const phaseOrder = src.phaseOrder === 'ecc_first' || src.phaseOrder === 'con_first'
       ? src.phaseOrder
       : (fallback.phaseOrder === 'ecc_first' ? 'ecc_first' : 'con_first');
-    const fbAccel = Number.isFinite(Number(fallback.accelThreshold))
-      ? clamp(Number(fallback.accelThreshold), 1.5, 8.0)
-      : DEFAULT_MMC_CONFIG.accelThreshold;
-    const accelThreshold = Math.round(numOr(src.accelThreshold, 1.5, 8.0, fbAccel) * 10) / 10;
+    // Velocity threshold (m/s) replaced the legacy accelThreshold (m/s²): the units
+    // are incompatible, so stored legacy values are intentionally NOT reused.
+    const fbVel = Number.isFinite(Number(fallback.velocityThreshold))
+      ? clamp(Number(fallback.velocityThreshold), 0.3, 1.5)
+      : DEFAULT_MMC_CONFIG.velocityThreshold;
+    const velocityThreshold = Math.round(numOr(src.velocityThreshold, 0.3, 1.5, fbVel) * 20) / 20;
     const restLightStyle = src.restLightStyle === 'resting_off' || src.restLightStyle === 'resting_dim'
       ? src.restLightStyle
       : (fallback.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim');
-    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder, accelThreshold, restLightStyle };
+    return { kStrict, maxExceedPct, maxLogJerk, phaseOrder, velocityThreshold, restLightStyle };
   }
 
   function sanitizeTemplates(raw) {
@@ -163,7 +165,7 @@
       c.maxExceedPct === DEFAULT_MMC_CONFIG.maxExceedPct &&
       c.maxLogJerk === DEFAULT_MMC_CONFIG.maxLogJerk &&
       c.phaseOrder === DEFAULT_MMC_CONFIG.phaseOrder &&
-      c.accelThreshold === DEFAULT_MMC_CONFIG.accelThreshold &&
+      c.velocityThreshold === DEFAULT_MMC_CONFIG.velocityThreshold &&
       c.restLightStyle === DEFAULT_MMC_CONFIG.restLightStyle
     );
   }

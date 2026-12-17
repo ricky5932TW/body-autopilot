@@ -25,39 +25,43 @@ test('MMC-01: Trainer tab exposes exactly 2 sub-tabs (path then mmc) with zero m
   assert.doesNotMatch(css, /\.tempo-grid-4|\.tempo-options-row|\.metronome-stage|\.rest-bar/);
 });
 
-test('MMC-03: app.js DEFAULT_MMC_CONFIG and sanitizeMmcConfig validate accelThreshold and restLightStyle', () => {
-  assert.equal(app.DEFAULT_MMC_CONFIG.accelThreshold, 3.5);
+test('MMC-03: app.js DEFAULT_MMC_CONFIG and sanitizeMmcConfig validate velocityThreshold and restLightStyle', () => {
+  assert.equal(app.DEFAULT_MMC_CONFIG.velocityThreshold, 0.7);
   assert.equal(app.DEFAULT_MMC_CONFIG.restLightStyle, 'resting_dim');
 
   const defaults = app.sanitizeMmcConfig({});
-  assert.equal(defaults.accelThreshold, 3.5);
+  assert.equal(defaults.velocityThreshold, 0.7);
   assert.equal(defaults.restLightStyle, 'resting_dim');
 
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 0.5 }).accelThreshold, 1.5);
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 12.0 }).accelThreshold, 8.0);
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 3.55 }).accelThreshold, 3.6);
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 3.44 }).accelThreshold, 3.4);
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: 4.25 }).accelThreshold, 4.3);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.1 }).velocityThreshold, 0.3);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 2.0 }).velocityThreshold, 1.5);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.72 }).velocityThreshold, 0.7);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.68 }).velocityThreshold, 0.7);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: 0.98 }).velocityThreshold, 1);
+
+  // Legacy accelThreshold (m/s²) is intentionally NOT reused as a velocity (m/s) value.
+  assert.equal('accelThreshold' in app.sanitizeMmcConfig({ accelThreshold: 3.5 }), false);
 
   const invalid = app.sanitizeMmcConfig({
-    accelThreshold: 'not-a-number',
+    velocityThreshold: 'not-a-number',
     restLightStyle: 'rainbow_flash',
   });
-  assert.equal(invalid.accelThreshold, 3.5);
+  assert.equal(invalid.velocityThreshold, 0.7);
   assert.equal(invalid.restLightStyle, 'resting_dim');
 
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: null }).accelThreshold, 3.5);
-  assert.equal(app.sanitizeMmcConfig({ accelThreshold: true }).accelThreshold, 3.5);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: null }).velocityThreshold, 0.7);
+  assert.equal(app.sanitizeMmcConfig({ velocityThreshold: true }).velocityThreshold, 0.7);
   assert.equal(app.sanitizeMmcConfig({ restLightStyle: 'resting_off' }).restLightStyle, 'resting_off');
 
-  const fallback = { ...app.DEFAULT_MMC_CONFIG, accelThreshold: 4.2, restLightStyle: 'resting_off' };
+  const fallback = { ...app.DEFAULT_MMC_CONFIG, velocityThreshold: 0.85, restLightStyle: 'resting_off' };
   const preserved = app.sanitizeMmcConfig({}, fallback);
-  assert.equal(preserved.accelThreshold, 4.2);
+  assert.equal(preserved.velocityThreshold, 0.85);
   assert.equal(preserved.restLightStyle, 'resting_off');
 });
 
-test('MMC-03: evaluateWarningLight enforces exact threshold boundaries with zero latch/hold', () => {
-  const threshold = 3.5;
+test('MMC-03: evaluateWarningLight triggers on dominant-axis velocity with exact boundaries and zero latch/hold', () => {
+  // Velocity threshold scale (m/s) — same pure comparison semantics as before.
+  const threshold = 0.7;
 
   assert.equal(trainer.evaluateWarningLight(threshold, threshold), 'warning');
   assert.equal(trainer.evaluateWarningLight(threshold - 0.01, threshold), 'working');
@@ -65,15 +69,15 @@ test('MMC-03: evaluateWarningLight enforces exact threshold boundaries with zero
   assert.equal(trainer.evaluateWarningLight(-(threshold - 0.01), threshold), 'working');
 
   // Zero hold/latch: immediately drops back to working on the next below-threshold sample
-  assert.equal(trainer.evaluateWarningLight(5.2, threshold), 'warning');
-  assert.equal(trainer.evaluateWarningLight(3.49, threshold), 'working');
+  assert.equal(trainer.evaluateWarningLight(1.2, threshold), 'warning');
+  assert.equal(trainer.evaluateWarningLight(0.69, threshold), 'working');
 
   // Non-finite inputs safely return working
   assert.equal(trainer.evaluateWarningLight(NaN, threshold), 'working');
   assert.equal(trainer.evaluateWarningLight(Infinity, threshold), 'working');
   assert.equal(trainer.evaluateWarningLight(-Infinity, threshold), 'working');
-  assert.equal(trainer.evaluateWarningLight(4.0, NaN), 'working');
-  assert.equal(trainer.evaluateWarningLight(4.0, Infinity), 'working');
+  assert.equal(trainer.evaluateWarningLight(0.8, NaN), 'working');
+  assert.equal(trainer.evaluateWarningLight(0.8, Infinity), 'working');
 });
 
 test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deterministic 10-sample stream', () => {
@@ -91,24 +95,58 @@ test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deter
     [-0.1, -0.4, -0.1, 0.20],
   ];
   const expected = [
-    { aDom: 0.09359698258904876, jerk: 1.5599497098174795, range: 1.237549409101498 },
-    { aDom: 0.5645784110799434, jerk: 8.8896569480599, range: 1.2317051629998323 },
-    { aDom: 1.4266416125290267, jerk: 20.294157989524656, range: 1.3420245335321226 },
-    { aDom: 2.4546622683119086, jerk: 30.66311625606447, range: 1.6872851939036755 },
-    { aDom: 2.6762527997851313, jerk: 24.13525302859669, range: 2.0188913550692233 },
-    { aDom: 1.8972887210543905, jerk: 3.107434040218781, range: 2.183816804009719 },
-    { aDom: 0.43912626482638917, jerk: -22.23108491032083, range: 2.3157571631621154 },
-    { aDom: -1.4313381038354551, jerk: -45.9951294179113, range: 2.4213094504840327 },
-    { aDom: -1.762388311524549, jerk: -36.18092307342577, range: 2.5057512803415665 },
-    { aDom: -1.1284403517995731, jerk: -13.554816053534244, range: 2.5733047442275936 },
+    { aDom: 0.09359698258904876, vDom: 0.0018109054797332796, jerk: 1.5599497098174795, range: 1.237549409101498 },
+    { aDom: 0.5645784110799434, vDom: 0.012617523900503788, jerk: 8.8896569480599, range: 1.2317051629998323 },
+    { aDom: 1.4266416125290267, vDom: 0.03940630740413012, jerk: 20.294157989524656, range: 1.3420245335321226 },
+    { aDom: 2.4546622683119086, vDom: 0.08435744695463579, jerk: 30.66311625606447, range: 1.6872851939036755 },
+    { aDom: 2.6762527997851313, vDom: 0.13069686442821116, jerk: 24.13525302859669, range: 2.0188913550692233 },
+    { aDom: 1.8972887210543905, vDom: 0.15897639056021298, jerk: 3.107434040218781, range: 2.183816804009719 },
+    { aDom: 0.43912626482638917, vDom: 0.15721969685533121, jerk: -22.23108491032083, range: 2.3157571631621154 },
+    { aDom: -1.4313381038354551, vDom: 0.11938673166607308, jerk: -45.9951294179113, range: 2.4213094504840327 },
+    { aDom: -1.762388311524549, vDom: 0.07758860066713041, jerk: -36.18092307342577, range: 2.5057512803415665 },
+    { aDom: -1.1284403517995731, vDom: 0.050751721733068383, jerk: -13.554816053534244, range: 2.5733047442275936 },
   ];
 
   samples.forEach(([ax, ay, az, ts], idx) => {
     const actual = trainer.stepInertialSample(state, ax, ay, az, true, ts);
     assert.equal(actual.aDom, expected[idx].aDom);
+    assert.equal(actual.vDom, expected[idx].vDom);
     assert.equal(actual.jerk, expected[idx].jerk);
     assert.equal(actual.range, expected[idx].range);
   });
+});
+
+test('MMC-03 (velocity trigger): leaky integrator vDom follows dv/dt = (aDom - vDom)/tau with tau = 0.30 s', () => {
+  // Closed-form single step: v1 = v0 * e^(-dt/tau) + aDom * (1 - e^(-dt/tau)) * tau
+  const tau = 0.3;
+  const dt = 0.02;
+  const decay = Math.exp(-dt / tau);
+
+  const state = trainer.createInertialState();
+  assert.equal(state.vDom, 0);
+
+  // Input aligned with the initial PCA axis u = [0, 1, 0] so y == ay directly.
+  const out = trainer.stepInertialSample(state, 0, 0.5, 0, true, dt);
+  assert.ok(Math.abs(out.vDom - out.aDom * (1 - decay) * tau) < 1e-12);
+
+  // Steady state under constant acceleration converges to aDom * tau
+  const steady = trainer.createInertialState();
+  let last = null;
+  for (let i = 1; i <= 300; i += 1) {
+    last = trainer.stepInertialSample(steady, 0, 2, 0, true, i * dt);
+  }
+  // aDom converges to 2 after the 7 Hz LPF settles; vDom settles at aDom * tau = 0.6 m/s
+  assert.ok(Math.abs(steady.aDom - 2) < 1e-6);
+  assert.ok(Math.abs(last.vDom - 0.6) < 1e-4);
+
+  // Drift safety: constant small bias (gravity residual) decays to a bounded
+  // steady state (bias * tau) instead of ramping to infinity like pure integration.
+  const drift = trainer.createInertialState();
+  let driftLast = null;
+  for (let i = 1; i <= 1500; i += 1) {
+    driftLast = trainer.stepInertialSample(drift, 0, 0.05, 0, true, i * dt);
+  }
+  assert.ok(Math.abs(driftLast.vDom) <= 0.05 * tau + 1e-3);
 });
 
 test('MMC-06: normalizeExerciseKey trims, lowercases ASCII, and falls back to 未命名動作', () => {
@@ -300,7 +338,7 @@ test('MMC-05: glove-friendly controls, post-session summary, and consolidated �
   assert.ok(drawerMatch, '#mmc-settings-drawer must exist in index.html');
   const drawerHtml = drawerMatch[0];
   assert.match(drawerHtml, /id="mmc-motion-canvas"/);
-  assert.match(drawerHtml, /id="mmc-cfg-accel-threshold"/);
+  assert.match(drawerHtml, /id="mmc-cfg-vel-threshold"/);
   assert.match(drawerHtml, /data-rest-style="resting_dim"/);
   assert.match(drawerHtml, /data-rest-style="resting_off"/);
   assert.match(drawerHtml, /id="mmc-rep-table-body"/);

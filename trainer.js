@@ -50,8 +50,10 @@
     return { byExercise: {} };
   }
 
-  function evaluateWarningLight(aDom, threshold) {
-    return Number.isFinite(aDom) && Number.isFinite(threshold) && Math.abs(aDom) >= threshold
+  // Warning light triggers on dominant-axis VELOCITY (m/s), not acceleration:
+  // fast, unchecked rep speed crosses the threshold (see stepInertialSample vDom).
+  function evaluateWarningLight(vDom, threshold) {
+    return Number.isFinite(vDom) && Number.isFinite(threshold) && Math.abs(vDom) >= threshold
       ? 'warning'
       : 'working';
   }
@@ -245,7 +247,7 @@
   const DEFAULT_MMC_CONFIG = {
     kStrict: 2.5,
     phaseOrder: 'con_first',
-    accelThreshold: 3.5,
+    velocityThreshold: 0.7,
     restLightStyle: 'resting_dim',
   };
 
@@ -271,6 +273,7 @@
       u: [0, 1, 0],
       aDom: 0,
       aDomPrev: 0,
+      vDom: 0,
       jerk: 0,
       muNoise: 0,
       madNoise: 0.08,
@@ -328,6 +331,14 @@
     s.aDomPrev = s.aDom;
     s.aDom = (1 - alphaLp) * s.aDom + alphaLp * y;
 
+    // Leaky integrator on the LPF'd dominant-axis acceleration -> velocity (m/s).
+    // Closed-form step of dv/dt = (aDom - vDom) / tau with tau = 0.30 s (~0.53 Hz
+    // corner): passes typical controlled rep-speed peaks while bleeding off the
+    // slow drift caused by residual gravity / axis misalignment.
+    const tauV = 0.3;
+    const decayV = Math.exp(-dt / tauV);
+    s.vDom = s.vDom * decayV + s.aDom * (1 - decayV) * tauV;
+
     const alphaJ = dt / (0.04 + dt);
     const rawJerk = (s.aDom - s.aDomPrev) / dt;
     s.jerk = (1 - alphaJ) * s.jerk + alphaJ * rawJerk;
@@ -353,7 +364,7 @@
     s.smoothMaxAbs = (1 - alphaRange) * s.smoothMaxAbs + alphaRange * targetM;
     s.range = Math.max(1.0, s.smoothMaxAbs * 1.25);
 
-    return { aDom: s.aDom, jerk: s.jerk, range: s.range };
+    return { aDom: s.aDom, vDom: s.vDom, jerk: s.jerk, range: s.range };
   }
 
   function generateSimulatedAccelSample(scenario, tSec, repIdxRef) {
@@ -424,7 +435,7 @@
     countdownSec: 0,
     setNum: 1,
     setSaved: false,
-    liveAccelAbs: 0,
+    liveVelAbs: 0,
     lastRepDisplayed: 0,
     sessionStats: { sets: 0, reps: 0, activeTutSec: 0 },
     holdRaf: null,
@@ -663,16 +674,17 @@
   function sanitizeMmcConfigLocal(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const k = Number(src.kStrict);
-    const hasAccel = src.accelThreshold !== null && src.accelThreshold !== undefined && src.accelThreshold !== '' && typeof src.accelThreshold !== 'boolean';
-    const rawAccel = hasAccel ? Number(src.accelThreshold) : NaN;
-    const accelThreshold = Number.isFinite(rawAccel)
-      ? Math.round(clamp(rawAccel, 1.5, 8.0) * 10) / 10
-      : DEFAULT_MMC_CONFIG.accelThreshold;
+    const hasVel = src.velocityThreshold !== null && src.velocityThreshold !== undefined && src.velocityThreshold !== '' && typeof src.velocityThreshold !== 'boolean';
+    const rawVel = hasVel ? Number(src.velocityThreshold) : NaN;
+    // Round to 0.05 m/s steps so the 0.05-step slider always lands on exact values.
+    const velocityThreshold = Number.isFinite(rawVel)
+      ? Math.round(clamp(rawVel, 0.3, 1.5) * 20) / 20
+      : DEFAULT_MMC_CONFIG.velocityThreshold;
     const restLightStyle = src.restLightStyle === 'resting_off' ? 'resting_off' : 'resting_dim';
     return {
       kStrict: Number.isFinite(k) ? Number(clamp(k, 1.5, 4.0).toFixed(1)) : DEFAULT_MMC_CONFIG.kStrict,
       phaseOrder: src.phaseOrder === 'ecc_first' ? 'ecc_first' : 'con_first',
-      accelThreshold,
+      velocityThreshold,
       restLightStyle,
     };
   }
@@ -683,13 +695,13 @@
     const kVal = document.getElementById('mmc-cfg-k-val');
     const conBtn = document.getElementById('mmc-cfg-order-con');
     const eccBtn = document.getElementById('mmc-cfg-order-ecc');
-    const threshInput = document.getElementById('mmc-cfg-accel-threshold');
-    const threshVal = document.getElementById('mmc-cfg-accel-threshold-val');
+    const velInput = document.getElementById('mmc-cfg-vel-threshold');
+    const velVal = document.getElementById('mmc-cfg-vel-threshold-val');
 
     if (kInput) kInput.value = String(cfg.kStrict);
     if (kVal) kVal.textContent = cfg.kStrict.toFixed(1);
-    if (threshInput) threshInput.value = cfg.accelThreshold.toFixed(1);
-    if (threshVal) threshVal.textContent = `${cfg.accelThreshold.toFixed(1)} m/s²`;
+    if (velInput) velInput.value = cfg.velocityThreshold.toFixed(2);
+    if (velVal) velVal.textContent = `${cfg.velocityThreshold.toFixed(2)} m/s`;
     if (conBtn && eccBtn) {
       const isEcc = cfg.phaseOrder === 'ecc_first';
       conBtn.classList.toggle('is-active', !isEcc);
@@ -702,7 +714,7 @@
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
-    updateMmcAccelMeter(mmcLive.liveAccelAbs);
+    updateMmcVelMeter(mmcLive.liveVelAbs);
   }
 
   function setMmcSyncBadge(state, text) {
@@ -719,14 +731,14 @@
     syncMmcConfigControls();
   }
 
-  function updateMmcAccelMeter(accelAbs) {
+  function updateMmcVelMeter(velAbs) {
     const fill = document.getElementById('mmc-accel-fill');
     const mark = document.getElementById('mmc-accel-thresh-mark');
     const liveVal = document.getElementById('mmc-accel-live-val');
     const threshVal = document.getElementById('mmc-accel-thresh-val');
-    const thresh = mmcLive.config.accelThreshold;
-    const val = Number.isFinite(accelAbs) ? Math.abs(accelAbs) : 0;
-    const maxScale = 8.0;
+    const thresh = mmcLive.config.velocityThreshold;
+    const val = Number.isFinite(velAbs) ? Math.abs(velAbs) : 0;
+    const maxScale = 2.0;
     const fillPct = Math.min(100, (val / maxScale) * 100);
     const threshPct = Math.min(100, (thresh / maxScale) * 100);
 
@@ -735,8 +747,8 @@
       fill.classList.toggle('over', val >= thresh);
     }
     if (mark) mark.style.left = `${threshPct.toFixed(1)}%`;
-    if (liveVal) liveVal.textContent = `即時 ${val.toFixed(1)} m/s²`;
-    if (threshVal) threshVal.textContent = `門檻 ${thresh.toFixed(1)} m/s²`;
+    if (liveVal) liveVal.textContent = `即時 ${val.toFixed(2)} m/s`;
+    if (threshVal) threshVal.textContent = `門檻 ${thresh.toFixed(2)} m/s`;
   }
 
   function renderMmcStage() {
@@ -835,7 +847,7 @@
       }
     }
     if (accelWrap) accelWrap.hidden = mode === 'resting';
-    updateMmcAccelMeter(mmcLive.liveAccelAbs);
+    updateMmcVelMeter(mmcLive.liveVelAbs);
 
     if (mode === 'working') {
       if (topStatusText) topStatusText.textContent = `作組中 · 第 ${mmcLive.setNum} 組 · ${exerciseName}`;
@@ -848,7 +860,7 @@
     } else if (mode === 'warning') {
       if (topStatusText) topStatusText.textContent = `動作太快 · 第 ${mmcLive.setNum} 組 · ${exerciseName}`;
       if (activeMeta) activeMeta.textContent = '暖黃色快閃 · 慢一點';
-      if (activeSub) activeSub.textContent = `加速度 ${mmcLive.liveAccelAbs.toFixed(1)} ≥ 門檻 ${mmcLive.config.accelThreshold.toFixed(1)} m/s²，放慢控制`;
+      if (activeSub) activeSub.textContent = `速度 ${mmcLive.liveVelAbs.toFixed(2)} ≥ 門檻 ${mmcLive.config.velocityThreshold.toFixed(2)} m/s，放慢控制`;
       if (btnToggleWork) {
         btnToggleWork.textContent = '切換休息（結算本組）';
         btnToggleWork.classList.remove('is-resting');
@@ -1445,7 +1457,7 @@
     mmcLive.repFeatures = [];
     mmcLive.setSummary = null;
     mmcLive.lastDspEvalMs = 0;
-    mmcLive.liveAccelAbs = 0;
+    mmcLive.liveVelAbs = 0;
     mmcLive.lastRepDisplayed = 0;
     mmcLive.dsp = createInertialState();
     mmcLive.scope = createScopeState();
@@ -1517,14 +1529,14 @@
     const tSec = nowMs / 1000;
     stepInertialSample(s, ax, ay, az, hasLinearAcc, tSec);
 
-    const liveAbs = Number.isFinite(s.aDom) ? Math.abs(s.aDom) : 0;
-    mmcLive.liveAccelAbs = liveAbs;
+    const liveVelAbs = Number.isFinite(s.vDom) ? Math.abs(s.vDom) : 0;
+    mmcLive.liveVelAbs = liveVelAbs;
     if (mmcLive.uiMode === 'working' || mmcLive.uiMode === 'warning') {
-      const nextLight = evaluateWarningLight(s.aDom, mmcLive.config.accelThreshold);
+      const nextLight = evaluateWarningLight(s.vDom, mmcLive.config.velocityThreshold);
       if (nextLight !== mmcLive.uiMode) {
         setMmcLightMode(nextLight);
       } else {
-        updateMmcAccelMeter(liveAbs);
+        updateMmcVelMeter(liveVelAbs);
       }
     }
 
@@ -1841,7 +1853,7 @@
     }
     mmcLive.setNum = 1;
     mmcLive.setSaved = false;
-    mmcLive.liveAccelAbs = 0;
+    mmcLive.liveVelAbs = 0;
     mmcLive.lastRepDisplayed = 0;
     mmcLive.sessionStats = { sets: 0, reps: 0, activeTutSec: 0 };
 
@@ -1860,7 +1872,7 @@
     if (mmcLive.uiMode === 'resting') {
       mmcLive.setNum += 1;
       mmcLive.setSaved = false;
-      mmcLive.liveAccelAbs = 0;
+      mmcLive.liveVelAbs = 0;
       mmcLive.lastRepDisplayed = 0;
       const ok = await startMotionSensor();
       if (ok) { setMmcLightMode('working'); }
@@ -2628,7 +2640,7 @@
       mmcLive.config = sanitizeMmcConfigLocal({ ...mmcLive.config, ...partial });
       syncMmcConfigControls();
       if (mmcLive.uiMode === 'working' || mmcLive.uiMode === 'warning') {
-        const nextLight = evaluateWarningLight(mmcLive.liveAccelAbs, mmcLive.config.accelThreshold);
+        const nextLight = evaluateWarningLight(mmcLive.dsp.vDom, mmcLive.config.velocityThreshold);
         setMmcLightMode(nextLight);
       } else {
         renderMmcStage();
@@ -2651,8 +2663,8 @@
       }
     };
 
-    document.getElementById('mmc-cfg-accel-threshold')?.addEventListener('input', (e) => {
-      applyMmcConfigChange({ accelThreshold: Number(e.target.value) });
+    document.getElementById('mmc-cfg-vel-threshold')?.addEventListener('input', (e) => {
+      applyMmcConfigChange({ velocityThreshold: Number(e.target.value) });
     });
     document.querySelectorAll('[data-rest-style]').forEach((btn) => {
       btn.addEventListener('click', () => {

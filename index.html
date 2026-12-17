@@ -325,8 +325,8 @@
                   <div class="mmc-accel-thresh-mark" id="mmc-accel-thresh-mark"></div>
                 </div>
                 <div class="mmc-accel-meter-caption tabular-nums">
-                  <span id="mmc-accel-live-val">即時 0.0 m/s²</span>
-                  <span id="mmc-accel-thresh-val">門檻 3.5 m/s²</span>
+                  <span id="mmc-accel-live-val">即時 0.00 m/s</span>
+                  <span id="mmc-accel-thresh-val">門檻 0.70 m/s</span>
                 </div>
               </div>
             </section>
@@ -401,11 +401,11 @@
             <div class="mmc-drawer-group">
               <div class="mmc-slider-group">
                 <div class="mmc-slider-head">
-                  <label for="mmc-cfg-accel-threshold">暖黃色快閃門檻（提醒慢一點）</label>
-                  <span class="mmc-slider-val tabular-nums" id="mmc-cfg-accel-threshold-val">3.5 m/s²</span>
+                  <label for="mmc-cfg-vel-threshold">暖黃色快閃速度門檻（提醒慢一點）</label>
+                  <span class="mmc-slider-val tabular-nums" id="mmc-cfg-vel-threshold-val">0.70 m/s</span>
                 </div>
-                <input id="mmc-cfg-accel-threshold" type="range" min="1.5" max="8.0" step="0.1" value="3.5">
-                <p class="mmc-drawer-hint">即時加速度超過此固定門檻時，邊框會以暖黃色快閃提醒；低於門檻時恢復綠燈緩閃。</p>
+                <input id="mmc-cfg-vel-threshold" type="range" min="0.3" max="1.5" step="0.05" value="0.7">
+                <p class="mmc-drawer-hint">即時動作速度超過此固定門檻時，邊框會以暖黃色快閃提醒；低於門檻時恢復綠燈緩閃。</p>
               </div>
             </div>
 

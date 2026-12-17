@@ -132,7 +132,7 @@
       }
     }
 
-    /* 5. 暖黃色快閃：加速度超標（提醒慢一點） */
+    /* 5. 暖黃色快閃：速度超標（提醒慢一點） */
     .phone-frame[data-light="warning"] .edge-glow {
       animation: flash-amber 0.28s steps(2, start) infinite;
     }
@@ -604,7 +604,7 @@
       <section class="center-stage" id="active-stage" hidden>
         <div class="stage-meta tabular-nums" id="active-meta">第 1 組 · 作組中</div>
         <div class="rep-hero tabular-nums" id="rep-count">0</div>
-        <p class="stage-sub" id="active-sub">專心完成動作；邊框轉為暖黃色快閃時，請放慢速度。</p>
+        <p class="stage-sub" id="active-sub">專心完成動作；邊框轉為暖黃色快閃時，請放慢動作速度。</p>
 
         <div class="accel-meter-wrap" id="accel-meter-wrap">
           <div class="accel-meter-track">
@@ -612,8 +612,8 @@
             <div class="accel-thresh-mark" id="accel-thresh-mark"></div>
           </div>
           <div class="accel-meter-caption tabular-nums">
-            <span id="accel-live-val">即時 1.4 m/s²</span>
-            <span id="accel-thresh-val">門檻 3.5 m/s²</span>
+            <span id="accel-live-val">即時 0.00 m/s</span>
+            <span id="accel-thresh-val">門檻 0.70 m/s</span>
           </div>
         </div>
       </section>
@@ -642,11 +642,11 @@
 
       <div class="drawer-group">
         <div class="drawer-row">
-          <span>暖黃色快閃門檻（提醒慢一點）</span>
-          <strong id="drawer-thresh-val">3.5 m/s²</strong>
+          <span>暖黃色快閃速度門檻（提醒慢一點）</span>
+          <strong id="drawer-thresh-val">0.70 m/s</strong>
         </div>
-        <input type="range" id="drawer-thresh-slider" min="1.5" max="8.0" step="0.1" value="3.5">
-        <p class="drawer-hint">即時加速度超過此固定門檻時，邊框會以暖黃色快閃提醒；低於門檻時恢復綠燈緩閃。</p>
+        <input type="range" id="drawer-thresh-slider" min="0.3" max="1.5" step="0.05" value="0.7">
+        <p class="drawer-hint">即時動作速度超過此固定門檻時，邊框會以暖黃色快閃提醒；低於門檻時恢復綠燈緩閃。</p>
       </div>
 
       <div class="drawer-group">
@@ -699,16 +699,16 @@
 
     <div class="slider-box">
       <label>
-        <span>模擬即時加速度</span>
-        <strong id="sim-accel-val">1.6 m/s²</strong>
+        <span>模擬即時速度</span>
+        <strong id="sim-accel-val">0.35 m/s</strong>
       </label>
-      <input type="range" id="sim-accel-slider" min="0.0" max="8.0" step="0.1" value="1.6">
+      <input type="range" id="sim-accel-slider" min="0.0" max="2.0" step="0.05" value="0.35">
 
       <label style="margin-top:10px;">
         <span>可調警示門檻</span>
-        <strong id="sim-thresh-val" style="color:#FBBF24">3.5 m/s²</strong>
+        <strong id="sim-thresh-val" style="color:#FBBF24">0.70 m/s</strong>
       </label>
-      <input type="range" id="sim-thresh-slider" min="1.5" max="8.0" step="0.1" value="3.5">
+      <input type="range" id="sim-thresh-slider" min="0.3" max="1.5" step="0.05" value="0.7">
     </div>
 
     <div class="action-row">
@@ -725,8 +725,8 @@
         restStyle: 'resting_dim', // resting_dim | resting_off
         setNum: 1,
         reps: 0,
-        accel: 1.6,
-        threshold: 3.5,
+        accel: 0.35,
+        threshold: 0.7,
         spikeTimer: null,
       };
 
@@ -777,22 +777,22 @@
         });
 
         // Sync sliders
-        drawerThreshSlider.value = state.threshold.toFixed(1);
-        simThreshSlider.value = state.threshold.toFixed(1);
-        drawerThreshVal.textContent = `${state.threshold.toFixed(1)} m/s²`;
-        simThreshVal.textContent = `${state.threshold.toFixed(1)} m/s²`;
-        simAccelSlider.value = state.accel.toFixed(1);
-        simAccelVal.textContent = `${state.accel.toFixed(1)} m/s²`;
+        drawerThreshSlider.value = state.threshold.toFixed(2);
+        simThreshSlider.value = state.threshold.toFixed(2);
+        drawerThreshVal.textContent = `${state.threshold.toFixed(2)} m/s`;
+        simThreshVal.textContent = `${state.threshold.toFixed(2)} m/s`;
+        simAccelSlider.value = state.accel.toFixed(2);
+        simAccelVal.textContent = `${state.accel.toFixed(2)} m/s`;
 
-        // Accel bar
-        const maxScale = 8.0;
+        // Velocity bar (dominant-axis speed, m/s)
+        const maxScale = 2.0;
         const fillPct = Math.min(100, (state.accel / maxScale) * 100);
         const threshPct = Math.min(100, (state.threshold / maxScale) * 100);
         accelFill.style.width = `${fillPct.toFixed(1)}%`;
         accelFill.classList.toggle('over', state.accel >= state.threshold);
         accelThreshMark.style.left = `${threshPct.toFixed(1)}%`;
-        accelLiveVal.textContent = `即時 ${state.accel.toFixed(1)} m/s²`;
-        accelThreshVal.textContent = `門檻 ${state.threshold.toFixed(1)} m/s²`;
+        accelLiveVal.textContent = `即時 ${state.accel.toFixed(2)} m/s`;
+        accelThreshVal.textContent = `門檻 ${state.threshold.toFixed(2)} m/s`;
 
         if (!isActiveScreen) {
           btnOpen.disabled = !state.hasDemo && state.mode !== 'ready';
@@ -827,7 +827,7 @@
           } else if (state.mode === 'warning') {
             topStatusText.textContent = `動作太快 · 第 ${state.setNum} 組`;
             activeMeta.textContent = '暖黃色快閃 · 慢一點';
-            activeSub.textContent = `加速度 ${state.accel.toFixed(1)} ≥ 門檻 ${state.threshold.toFixed(1)} m/s²，放慢控制`;
+            activeSub.textContent = `速度 ${state.accel.toFixed(2)} ≥ 門檻 ${state.threshold.toFixed(2)} m/s，放慢控制`;
             btnToggleWork.textContent = '切換休息（結算本組）';
             btnToggleWork.classList.remove('is-resting');
           } else {
@@ -849,10 +849,10 @@
           state.hasDemo = false;
         }
         if (nextMode === 'warning' && state.accel < state.threshold) {
-          state.accel = Math.min(8.0, Number((state.threshold + 1.3).toFixed(1)));
+          state.accel = Math.min(2.0, Number((state.threshold + 0.25).toFixed(2)));
         }
         if (nextMode === 'working' && state.accel >= state.threshold) {
-          state.accel = Math.max(0.5, Number((state.threshold - 1.2).toFixed(1)));
+          state.accel = Math.max(0.05, Number((state.threshold - 0.2).toFixed(2)));
         }
         state.mode = nextMode;
         render();
@@ -976,15 +976,15 @@
         setTimeout(() => repCountEl.classList.remove('bump'), 140);
       });
 
-      // Sim accel spike (1.6s warm yellow flash then back to green breathing)
+      // Sim velocity spike (1.6s warm yellow flash then back to green breathing)
       document.getElementById('sim-spike').addEventListener('click', () => {
         state.hasDemo = true;
-        state.accel = Math.min(8.0, Number((state.threshold + 1.4).toFixed(1)));
+        state.accel = Math.min(2.0, Number((state.threshold + 0.3).toFixed(2)));
         state.mode = 'warning';
         render();
         clearTimeout(state.spikeTimer);
         state.spikeTimer = setTimeout(() => {
-          state.accel = Math.max(0.8, Number((state.threshold - 1.4).toFixed(1)));
+          state.accel = Math.max(0.1, Number((state.threshold - 0.25).toFixed(2)));
           state.mode = 'working';
           render();
         }, 1600);
