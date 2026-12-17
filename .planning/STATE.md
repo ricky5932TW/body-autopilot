@@ -1,14 +1,14 @@
 ---
 gsd_state_version: "1.0"
 milestone: v0.1
-current_phase: 01.1
+current_phase: "01.1"
 current_phase_name: MMC Magnetic Minimalist UI and Ambient Light Feedback
 status: planning
 stopped_at: Phase 01.1 ready for planning
-last_updated: "2026-12-17T09:00:00.000Z"
+last_updated: "2026-12-17T06:06:13.084Z"
 last_activity: 2026-12-17
 last_activity_desc: Tidied Phase 01.1 planning handoff — added 01.1-RESEARCH.md, defined MMC-01…MMC-06 requirements, filled ROADMAP Phase 01.1 details; next step is `$gsd-plan-phase 01.1`
-state_head: 78171a56bc4be3f436b70ba4c9686c853b247d6f
+state_head: 7b60e88c81e206e070f30b55a0797e7374741b5b
 progress:
   total_phases: 3
   completed_phases: 0
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-12-16)
 Phase: 01.1 of 3 (MMC Magnetic Minimalist UI and Ambient Light Feedback — INSERTED)
 Plan: 0 plans — next step: `$gsd-plan-phase 01.1` to break down (context + research + validation + patterns + requirements all staged)
 Status: Phase 01.1 planning handoff tidy; Phase 1 plan `01-02` (real-gym 2–3 day validation) remains open and runs in parallel with 01.1 planning
-Last activity: 2026-12-17 — Tidied Phase 01.1 planning handoff: added `01.1-RESEARCH.md`, defined `MMC-01…MMC-06` in REQUIREMENTS.md, filled ROADMAP Phase 01.1 goal/requirements/success criteria
+Last activity: 2026-12-17 - Completed quick task 261217-jdx: 修正 MMC 訓練時手機螢幕自動變暗問題（強化 Wake Lock 重試與手勢恢復），並加寬六種燈效狀態的邊框光暈向內擴散範圍
 
 Progress: [█████░░░░░] 50%
 
@@ -68,6 +68,12 @@ Progress: [█████░░░░░] 50%
 ### Blockers/Concerns
 
 - 手機實機 HTTPS 感測與相機權限（`getUserMedia` / `DeviceMotionEvent`）仍待健身房現場實測確認。
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261217-jdx | 修正 MMC 訓練時手機螢幕自動變暗問題（強化 Wake Lock 重試與手勢恢復），並加寬六種燈效狀態的邊框光暈向內擴散範圍 | 2026-12-17 | 7b60e88 | [261217-jdx-mmc-wake-lock](./quick/261217-jdx-mmc-wake-lock/) |
 
 ### Roadmap Evolution
 
