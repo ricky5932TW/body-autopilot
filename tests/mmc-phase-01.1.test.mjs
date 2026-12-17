@@ -95,16 +95,16 @@ test('MMC-03 (D-07): stepInertialSample produces byte-identical outputs on deter
     [-0.1, -0.4, -0.1, 0.20],
   ];
   const expected = [
-    { aDom: 0.09359698258904876, vDom: 0.0017512126197987566, jerk: 1.5599497098174795, range: 1.237549409101498 },
-    { aDom: 0.5645784110799434, vDom: 0.012201612581364039, jerk: 8.8896569480599, range: 1.2317051629998323 },
-    { aDom: 1.4266416125290267, vDom: 0.038107357671669229, jerk: 20.294157989524656, range: 1.3420245335321226 },
-    { aDom: 2.4546622683119086, vDom: 0.081576773240931696, jerk: 30.66311625606447, range: 1.6872851939036755 },
-    { aDom: 2.6762527997851313, vDom: 0.12638870494142027, jerk: 24.13525302859669, range: 2.0188913550692233 },
-    { aDom: 1.8972887210543905, vDom: 0.15373605332516052, jerk: 3.107434040218781, range: 2.183816804009719 },
-    { aDom: 0.43912626482638917, vDom: 0.15203726549799954, jerk: -22.23108491032083, range: 2.3157571631621154 },
-    { aDom: -1.4313381038354551, vDom: 0.11545138797688557, jerk: -45.9951294179113, range: 2.4213094504840327 },
-    { aDom: -1.762388311524549, vDom: 0.075031048368585915, jerk: -36.18092307342577, range: 2.5057512803415665 },
-    { aDom: -1.1284403517995731, vDom: 0.049078793217056535, jerk: -13.554816053534244, range: 2.5733047442275936 },
+    { aDom: 0.09359698258904876, vDom: 0.00179056407479502, jerk: 1.5599497098174795, range: 1.237549409101498 },
+    { aDom: 0.5645784110799434, vDom: 0.012513435510248664, jerk: 8.8896569480599, range: 1.2317051629998323 },
+    { aDom: 1.4266416125290267, vDom: 0.03926193474615127, jerk: 20.294157989524656, range: 1.3420245335321226 },
+    { aDom: 2.4546622683119086, vDom: 0.08451426902612492, jerk: 30.66311625606447, range: 1.6872851939036755 },
+    { aDom: 2.6762527997851313, vDom: 0.13203858150976194, jerk: 24.13525302859669, range: 2.0188913550692233 },
+    { aDom: 1.8972887210543905, vDom: 0.16259492164577624, jerk: 3.107434040218781, range: 2.183816804009719 },
+    { aDom: 0.43912626482638917, vDom: 0.16392745323441837, jerk: -22.23108491032083, range: 2.3157571631621154 },
+    { aDom: -1.4313381038354551, vDom: 0.12941899951285205, jerk: -45.9951294179113, range: 2.4213094504840327 },
+    { aDom: -1.762388311524549, vDom: 0.09007749103135407, jerk: -36.18092307342577, range: 2.5057512803415665 },
+    { aDom: -1.1284403517995731, vDom: 0.06457399638058903, jerk: -13.554816053534244, range: 2.5733047442275936 },
   ];
 
   samples.forEach(([ax, ay, az, ts], idx) => {
@@ -178,12 +178,71 @@ test('MMC-03 (velocity trigger): ZUPT Kalman estimator is sensitive, drift-bound
   assert.ok(Math.abs(driftLast.vDom) <= 0.01, `drift velocity ${driftLast.vDom} must stay ~0`);
   assert.ok(Math.abs(drift.vKal.b - 0.05) <= 0.01, `bias must converge to the residual (got ${drift.vKal.b})`);
 
-  // resetVelocityState zeroes v/P/quiet but preserves the learned bias.
+  // resetVelocityState zeroes v/P/quiet/aWin but preserves the learned bias.
   const biasBefore = state.vKal.b;
   trainer.resetVelocityState(state);
   assert.equal(state.vKal.v, 0);
   assert.equal(state.vKal.quietDur, 0);
+  assert.deepEqual(state.vKal.aWin, []);
   assert.equal(state.vKal.b, biasBefore);
+});
+
+test('MMC-03 (canonical ZUPT): MV stationary detector absorbs residual bias, zeroes post-rep tail, and bounds L5 drift', () => {
+  const dt = 0.02;
+  const repDur = 1.4;
+  const pauseDur = 0.6;
+  const cycle = repDur + pauseDur;
+  const A = 3.5;
+  const reps = 6;
+  const bias = 0.15;
+  const analyticPeak = (2 * A * repDur) / (3 * Math.PI); // 1.040 m/s
+
+  const runRealistic = (level) => {
+    const s = trainer.createInertialState();
+    const totalSec = reps * cycle + 2.0;
+    const n = Math.round(totalSec / dt);
+    let lastRepPeak = 0;
+    let pauseAfter350 = 0;
+    let endV = 0;
+    for (let i = 0; i < n; i += 1) {
+      const tRel = i * dt;
+      let a = bias;
+      if (tRel < reps * cycle) {
+        const local = tRel % cycle;
+        if (local < repDur) {
+          const phi = local / repDur;
+          a += A * Math.sin(2 * Math.PI * phi) * Math.sin(Math.PI * phi);
+        }
+      }
+      const out = trainer.stepInertialSample(s, 0, a, 0, true, 100 + tRel, level);
+      const av = Math.abs(out.vDom);
+      if (tRel < reps * cycle) {
+        const local = tRel % cycle;
+        if (local < repDur) {
+          if (tRel >= (reps - 1) * cycle && av > lastRepPeak) lastRepPeak = av;
+        } else if (local >= repDur + 0.35 && av > pauseAfter350) {
+          pauseAfter350 = av;
+        }
+      } else {
+        endV = av;
+      }
+    }
+    return { lastRepPeak, pauseAfter350, endV, bEnd: s.vKal.b };
+  };
+
+  for (let level = 1; level <= 4; level += 1) {
+    const r = runRealistic(level);
+    assert.ok(r.endV < 0.01, `L${level} end-of-rest |v| must snap to ~0 (got ${r.endV})`);
+    assert.ok(Math.abs(r.bEnd - bias) < 0.03, `L${level} bias must converge to ${bias} (got ${r.bEnd})`);
+    if (level <= 3) {
+      assert.ok(r.pauseAfter350 < 0.01, `L${level} inter-rep pause |v| must settle cleanly (got ${r.pauseAfter350})`);
+    }
+  }
+
+  // L5 has ZUPT off but bounded tau (no unbounded tau=Infinity runaway).
+  const l5 = runRealistic(5);
+  assert.ok(l5.lastRepPeak < 2 * analyticPeak, `L5 peak must stay bounded (got ${l5.lastRepPeak})`);
+  assert.ok(l5.endV < 0.5, `L5 rest drift must stay bounded (got ${l5.endV})`);
 });
 
 test('MMC-06: normalizeExerciseKey trims, lowercases ASCII, and falls back to 未命名動作', () => {

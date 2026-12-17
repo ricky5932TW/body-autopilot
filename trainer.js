@@ -283,6 +283,7 @@
         Pb: 0.01,
         Pvb: 0,
         quietDur: 0,
+        aWin: [],
       },
       jerk: 0,
       muNoise: 0,
@@ -303,18 +304,21 @@
     s.vKal.Pb = 0.01;
     s.vKal.Pvb = 0;
     s.vKal.quietDur = 0;
+    s.vKal.aWin = [];
   }
 
   // Pure DSP conditioning only (gravity LPF removal, Oja PCA u, 7Hz LPF aDom, jerk, rolling buf, auto-range)
-  // Sensitivity ladder: level 1 (least sensitive, smallest readings) ... level 5
-  // (no filter, pure integration, largest readings). Monotonically increasing
-  // peak gain AND decreasing lag; zupt = sustained-quiet ZUPT seconds (0 = off).
+  // Sensitivity ladder: level 1 (least sensitive: tightest ZUPT gate + fastest
+  // zero-velocity anchor + shortest leak) ... level 5 (most sensitive: ZUPT off,
+  // bounded tau=3.0 s so bias drift stays finite instead of unbounded tau=Infinity).
+  // Primary knob is ZUPT Moving-Variance (MV) stationary gate + quiet duration;
+  // bounded leak tau is secondary drift protection.
   const VELOCITY_SENSITIVITY_LEVELS = [
-    { tau: 0.3, zupt: 0.35 },
-    { tau: 0.6, zupt: 0.35 },
-    { tau: 1.0, zupt: 0.35 },
-    { tau: 2.0, zupt: 0.35 },
-    { tau: Infinity, zupt: 0 },
+    { tau: 0.45, zuptSec: 0.12, gateMin: 0.45, gateMax: 0.65, gateSigma: 3.0, stdGate: 0.16 },
+    { tau: 0.85, zuptSec: 0.18, gateMin: 0.38, gateMax: 0.60, gateSigma: 2.5, stdGate: 0.13 },
+    { tau: 1.50, zuptSec: 0.24, gateMin: 0.32, gateMax: 0.55, gateSigma: 2.2, stdGate: 0.10 },
+    { tau: 2.50, zuptSec: 0.30, gateMin: 0.25, gateMax: 0.45, gateSigma: 2.0, stdGate: 0.08 },
+    { tau: 3.00, zuptSec: 0.00, gateMin: 0.00, gateMax: 0.00, gateSigma: 0.0, stdGate: 0.00 },
   ];
 
   function stepInertialSample(s, axIn, ayIn, azIn, hasLinearAcc, nowSec, sensitivity = 1) {
@@ -363,75 +367,79 @@
     s.aDomPrev = s.aDom;
     s.aDom = (1 - alphaLp) * s.aDom + alphaLp * y;
 
-    // ZUPT-aided 2-state Kalman velocity estimate from the LPF'd dominant-axis
-    // acceleration. Prediction uses a light leak (tau 1.0 s) that bounds drift at
-    // eps*tau while recovering ~95% of true peak velocity on 2 s reps (the old
-    // 0.3 s leaky integrator only passed ~69%); the ZUPT pseudo-measurement
-    // (v = 0 while stationarily quiet for >= 0.35 s) re-anchors v and lets the
-    // bias state b absorb residual gravity / axis misalignment between reps.
+    // Canonical ZUPT-aided 2-state Kalman velocity estimator (x = [v, b]) from
+    // LPF'd dominant-axis acceleration.
+    // References:
+    // - Foxlin (2005), "Pedestrian Tracking with Shoe-Mounted Inertial Sensors" (ZUPT origin)
+    // - Skog et al. (2010), IEEE TBME, Moving-Variance (MV) zero-velocity detector
+    // - IEEE Sensors J. (2020) review, doi:10.1109/JSEN.2020.3018880
+    // - VmaxPro IMU validation, IJERPH (2021), doi:10.3390/ijerph18179170
+    //
+    // Stationary detection uses BOTH local Moving-Variance (stdA < stdGate over
+    // an 8-sample / ~160 ms window, rejecting mid-rep zero-crossings where |da/dt|
+    // is large) AND low acceleration magnitude (|aDom| < magGate). Once quiet holds
+    // for zuptSec, two canonical updates run: (1) direct stationary bias observation
+    // (aDom = b + noise) so b absorbs residual gravity/tilt offset, and (2) hard
+    // ZUPT velocity constraint (Joseph-form update with R_v = 1e-5, snapping
+    // sub-mm/s residual to 0) so rep endpoints settle cleanly with zero tail bounce.
     const k = s.vKal;
     const level = VELOCITY_SENSITIVITY_LEVELS[clamp(Math.round(sensitivity) - 1, 0, VELOCITY_SENSITIVITY_LEVELS.length - 1)]
       || VELOCITY_SENSITIVITY_LEVELS[0];
     const tauLeak = level.tau;
-    const zuptSec = level.zupt;
+    const zuptSec = level.zuptSec;
     const decayLeak = Number.isFinite(tauLeak) ? Math.exp(-dt / tauLeak) : 1;
     const aEff = s.aDom - k.b;
 
-    // --- Predict (2x2, by hand; skipped in level 5 pure-integration mode where
-    // the covariance machinery has no meaning) ---
-    if (!Number.isFinite(tauLeak)) {
-      k.v += aEff * dt;
-    } else {
-      k.v = (k.v + aEff * dt) * decayLeak;
-      // F = [[decayLeak, -dt*decayLeak], [0, 1]]
-      const Pv1 = decayLeak * decayLeak * k.Pv
-        - 2 * decayLeak * dt * decayLeak * k.Pvb
-        + dt * dt * decayLeak * decayLeak * k.Pb;
-      const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
-      k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
-      k.Pvb = Pvb1;
-      k.Pb = k.Pb + (0.002 * dt) * (0.002 * dt);
+    // Moving-Variance (MV) sliding window (~160 ms at 50 Hz)
+    if (!Array.isArray(k.aWin)) k.aWin = [];
+    k.aWin.push(s.aDom);
+    if (k.aWin.length > 8) k.aWin.shift();
+    let meanA = 0;
+    for (let i = 0; i < k.aWin.length; i += 1) meanA += k.aWin[i];
+    meanA /= k.aWin.length;
+    let varA = 0;
+    for (let i = 0; i < k.aWin.length; i += 1) {
+      const d = k.aWin[i] - meanA;
+      varA += d * d;
     }
+    const stdA = Math.sqrt(varA / k.aWin.length);
 
-    // --- ZUPT gate: sustained near-zero aDom (quiet between reps), NOT the
-    // instantaneous zero-crossing at mid-rep max speed. Gate ceiling 0.6 m/s²:
-    // sigmaNoise adapts up to 0.5, and 4*sigma would then swallow entire
-    // low-amplitude rep signals as "quiet"; the cap keeps the gate below any
-    // meaningful rep acceleration while still anchoring during true rest.
-    // Disabled entirely at sensitivity levels 4-5. ---
+    // --- Predict (2x2, bounded leak tau on all levels; no unbounded tau=Infinity) ---
+    k.v = (k.v + aEff * dt) * decayLeak;
+    // F = [[decayLeak, -dt*decayLeak], [0, 1]]
+    const Pv1 = decayLeak * decayLeak * k.Pv
+      - 2 * decayLeak * dt * decayLeak * k.Pvb
+      + dt * dt * decayLeak * decayLeak * k.Pb;
+    const Pvb1 = -dt * decayLeak * k.Pb + decayLeak * k.Pvb;
+    k.Pv = Math.max(1e-8, Pv1 + (s.sigmaNoise * dt) * (s.sigmaNoise * dt));
+    k.Pvb = Pvb1;
+    k.Pb = k.Pb + (0.005 * dt) * (0.005 * dt);
+
+    // --- Canonical ZUPT (MV stationary detector + bias observation + hard v=0 constraint) ---
     if (zuptSec > 0) {
-      const quietGate = Math.abs(s.aDom) < Math.min(0.6, Math.max(0.35, 2.5 * s.sigmaNoise));
-      k.quietDur = quietGate ? k.quietDur + dt : 0;
-      // Anchor only when the velocity is genuinely settling: either v is moving
-      // AWAY from its drive (sign(v) !== sign(aEff), decelerating toward zero) or
-      // v has already reached the leak steady-state |aEff|*tau that this
-      // acceleration can sustain (drift plateau). During continuous reps the
-      // aDom zero-crossing at peak speed has |v| >> |aEff|*tau, so the zero-velocity
-      // pseudo-measurement can no longer flatten peaks (the "no velocity reading"
-      // regression). During true rest the plateau/decay condition engages and b
-      // absorbs the residual as before.
-      const settling = k.v === 0
-        || Math.sign(k.v) !== Math.sign(aEff)
-        || Math.abs(k.v) <= Math.abs(aEff) * tauLeak + 0.02;
-      if (k.quietDur >= zuptSec && settling) {
-      // z = 0, H = [1, 0], R = 0.02^2. Joseph-free scalar update; both state
-      // components move ALONG the innovation (b's cross term Pvb carries the
-      // bias correction; note Kb can be negative, which is the correct sign for
-      // b to absorb the residual that explains why v is stuck away from 0).
-      const S = k.Pv + 0.0004;
-      const Kv = k.Pv / S;
-      const Kb = k.Pvb / S;
-      const innovation = -k.v;
-      k.v += Kv * innovation;
-      k.b += Kb * innovation;
-      const Pv2 = (1 - Kv) * k.Pv;
-      const Pvb2 = (1 - Kv) * k.Pvb;
-      k.Pb = k.Pb - Kb * k.Pvb;
-      k.Pv = Math.max(1e-8, Pv2);
-      k.Pvb = Pvb2;
-      // Soft bias constraint: keep b within a physically plausible residual range.
-      k.b = clamp(k.b, -0.5, 0.5);
+      const magGate = Math.min(level.gateMax, Math.max(level.gateMin, level.gateSigma * s.sigmaNoise));
+      const isQuiet = k.aWin.length >= 4 && stdA < level.stdGate && Math.abs(s.aDom) < magGate;
+      k.quietDur = isQuiet ? k.quietDur + dt : 0;
+      if (k.quietDur >= zuptSec) {
+        // 1. Direct stationary accelerometer bias observation: when still, aDom = b + noise
+        const Rb = Math.pow(Math.max(0.05, s.sigmaNoise), 2);
+        const Sb = k.Pb + Rb;
+        const Kb = k.Pb / Sb;
+        k.b = clamp(k.b + Kb * (s.aDom - k.b), -0.5, 0.5);
+        k.Pb = Math.max(1e-8, (1 - Kb) * k.Pb);
+        k.Pvb = 0;
+
+        // 2. Hard ZUPT velocity constraint (Joseph-form scalar update, R_v = 1e-5)
+        const Rv = 1e-5;
+        const Sv = k.Pv + Rv;
+        const Kv = k.Pv / Sv;
+        const oneMinusKv = 1 - Kv;
+        k.v = oneMinusKv * k.v;
+        k.Pv = Math.max(1e-8, oneMinusKv * oneMinusKv * k.Pv + Kv * Kv * Rv);
+        if (Math.abs(k.v) < 1e-3) k.v = 0;
       }
+    } else {
+      k.quietDur = 0;
     }
 
     const alphaJ = dt / (0.04 + dt);
