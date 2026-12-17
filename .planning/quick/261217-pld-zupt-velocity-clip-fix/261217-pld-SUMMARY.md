@@ -45,6 +45,10 @@ autonomous: true
 - `node --check trainer.js` ✅
 - 已推送 `593e082`
 
+## Follow-up: 顯示路徑殘留（真正的「沒有速度值」根因）
+
+pld 修復後使用者仍回報「全關都沒有值」。用瀏覽器代理實機診斷（本地 http.server + headless 走 UI 模擬按鈕）發現：Kalman 內部 v 正常振盪（title 儀器化顯示 ±0.95 m/s），但 meter 恆為 0.00 — **顯示路徑 ingestAccelerationSample 仍讀 s.vDom（nro 改為 s.vKal.v 時此欄位已不存在）**，Number.isFinite(undefined)=false → 恆 0。修法：改讀 stepInertialSample 回傳值 out.vDom（commit 211b282）。瀏覽器驗證：meter 0.04→0.32→0.55→0.94（黃燈正確觸發）→0.05 隨速度變化。教訓：Node 單元測試只驗回傳值，覆蓋不到狀態物件的殘留讀取路徑；跨欄位重構需 grep 所有讀取點。
+
 ## Notes for Future Sessions
 
 - ZUPT settling 條件的三個子句（零、反號、高原）缺一不可：
